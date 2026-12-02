@@ -1,0 +1,332 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 0. Global Safety Net (Default-Deny Catch-All)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 1. Global Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedOwner() {
+      return isVerified() && request.auth.token.email == 'juliocporrasp1985@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedOwner() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    // 2. Validation Blueprints (Anti-Update-Gap)
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'name', 'email', 'role', 'active', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+        data.role is string && data.role.size() <= 20 && (data.role == 'admin' || data.role == 'tecnico') &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidServiceOrder(data) {
+      return data.keys().hasAll([
+          'orderNumber', 'turnNumber', 'clientName', 'clientPhone', 'clientDocument',
+          'deviceType', 'brandModel', 'serialNumber', 'physicalState', 'components',
+          'preDiagnosis', 'priority', 'status', 'estimatedCost', 'createdByUid',
+          'createdByName', 'assignedTechUid', 'assignedTechName', 'dayKey', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderNumber', 'turnNumber', 'clientName', 'clientPhone', 'clientDocument',
+          'deviceType', 'brandModel', 'serialNumber', 'physicalState', 'components',
+          'preDiagnosis', 'priority', 'status', 'estimatedCost', 'createdByUid',
+          'createdByName', 'assignedTechUid', 'assignedTechName', 'dayKey', 'createdAt', 'updatedAt'
+        ]) &&
+        data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 30 &&
+        data.turnNumber is string && data.turnNumber.size() >= 1 && data.turnNumber.size() <= 20 &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120 &&
+        data.clientPhone is string && data.clientPhone.size() >= 1 && data.clientPhone.size() <= 30 &&
+        data.clientDocument is string && data.clientDocument.size() >= 0 && data.clientDocument.size() <= 30 &&
+        data.deviceType is string && data.deviceType.size() <= 40 && (
+          data.deviceType == 'Laptop' ||
+          data.deviceType == 'PC Escritorio' ||
+          data.deviceType == 'Impresora Tinta' ||
+          data.deviceType == 'Impresora Láser' ||
+          data.deviceType == 'Impresora Matricial' ||
+          data.deviceType == 'Monitor / Periférico' ||
+          data.deviceType == 'Otro'
+        ) &&
+        data.brandModel is string && data.brandModel.size() >= 1 && data.brandModel.size() <= 120 &&
+        data.serialNumber is string && data.serialNumber.size() >= 0 && data.serialNumber.size() <= 80 &&
+        data.physicalState is string && data.physicalState.size() >= 1 && data.physicalState.size() <= 500 &&
+        data.components is string && data.components.size() >= 0 && data.components.size() <= 500 &&
+        data.preDiagnosis is string && data.preDiagnosis.size() >= 1 && data.preDiagnosis.size() <= 1000 &&
+        data.priority is string && data.priority.size() <= 20 && (
+          data.priority == 'Normal' || data.priority == 'Alta' || data.priority == 'Urgente'
+        ) &&
+        data.status is string && data.status.size() <= 30 && (
+          data.status == 'En Cola' ||
+          data.status == 'En Diagnóstico' ||
+          data.status == 'En Reparación' ||
+          data.status == 'Listo para Entrega' ||
+          data.status == 'Entregado'
+        ) &&
+        data.estimatedCost is number && data.estimatedCost >= 0 && data.estimatedCost <= 1000000 &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 && data.createdByUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100 &&
+        data.assignedTechUid is string && data.assignedTechUid.size() >= 1 && data.assignedTechUid.size() <= 128 && data.assignedTechUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.assignedTechName is string && data.assignedTechName.size() >= 1 && data.assignedTechName.size() <= 100 &&
+        data.dayKey is string && data.dayKey.size() == 10 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'type', 'category', 'concept', 'amount', 'paymentMethod',
+          'relatedOrderId', 'clientOrSupplier', 'createdByUid', 'createdByName',
+          'createdByRole', 'dayKey', 'weekKey', 'monthKey', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'type', 'category', 'concept', 'amount', 'paymentMethod',
+          'relatedOrderId', 'clientOrSupplier', 'createdByUid', 'createdByName',
+          'createdByRole', 'dayKey', 'weekKey', 'monthKey', 'createdAt', 'updatedAt'
+        ]) &&
+        data.type is string && data.type.size() <= 20 && (data.type == 'ingreso' || data.type == 'egreso') &&
+        data.category is string && data.category.size() <= 50 && (
+          data.category == 'Servicio Técnico' ||
+          data.category == 'Venta de Repuestos / Productos' ||
+          data.category == 'Insumos y Repuestos' ||
+          data.category == 'Servicios Básicos / Alquiler' ||
+          data.category == 'Herramientas' ||
+          data.category == 'Otros'
+        ) &&
+        data.concept is string && data.concept.size() >= 1 && data.concept.size() <= 300 &&
+        data.amount is number && data.amount > 0 && data.amount <= 1000000 &&
+        data.paymentMethod is string && data.paymentMethod.size() <= 20 && (
+          data.paymentMethod == 'Efectivo' || data.paymentMethod == 'Yape'
+        ) &&
+        data.relatedOrderId is string && data.relatedOrderId.size() >= 0 && data.relatedOrderId.size() <= 128 &&
+        data.clientOrSupplier is string && data.clientOrSupplier.size() >= 0 && data.clientOrSupplier.size() <= 120 &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 && data.createdByUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100 &&
+        data.createdByRole is string && data.createdByRole.size() <= 20 && (
+          data.createdByRole == 'admin' || data.createdByRole == 'tecnico'
+        ) &&
+        data.dayKey is string && data.dayKey.size() == 10 &&
+        data.weekKey is string && data.weekKey.size() >= 6 && data.weekKey.size() <= 15 &&
+        data.monthKey is string && data.monthKey.size() == 7 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkLog(data) {
+      return data.keys().hasAll([
+          'techUid', 'techName', 'orderNumber', 'deviceSummary', 'actionTaken',
+          'serviceType', 'partsUsed', 'amountCharged', 'paymentMethod',
+          'status', 'dayKey', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'techUid', 'techName', 'orderNumber', 'deviceSummary', 'actionTaken',
+          'serviceType', 'partsUsed', 'amountCharged', 'paymentMethod',
+          'status', 'dayKey', 'createdAt', 'updatedAt'
+        ]) &&
+        data.techUid is string && data.techUid.size() >= 1 && data.techUid.size() <= 128 && data.techUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.techName is string && data.techName.size() >= 1 && data.techName.size() <= 100 &&
+        data.orderNumber is string && data.orderNumber.size() >= 0 && data.orderNumber.size() <= 30 &&
+        data.deviceSummary is string && data.deviceSummary.size() >= 1 && data.deviceSummary.size() <= 150 &&
+        data.actionTaken is string && data.actionTaken.size() >= 1 && data.actionTaken.size() <= 600 &&
+        data.serviceType is string && data.serviceType.size() <= 50 && (
+          data.serviceType == 'Mantenimiento Preventivo' ||
+          data.serviceType == 'Reparación Hardware' ||
+          data.serviceType == 'Formateo / Software' ||
+          data.serviceType == 'Reparación Impresora / Cabezal' ||
+          data.serviceType == 'Recarga / Sistema Continuo' ||
+          data.serviceType == 'Venta Directa / Repuesto'
+        ) &&
+        data.partsUsed is string && data.partsUsed.size() >= 0 && data.partsUsed.size() <= 300 &&
+        data.amountCharged is number && data.amountCharged >= 0 && data.amountCharged <= 1000000 &&
+        data.paymentMethod is string && data.paymentMethod.size() <= 20 && (
+          data.paymentMethod == 'Efectivo' || data.paymentMethod == 'Yape' || data.paymentMethod == 'Pendiente'
+        ) &&
+        data.status is string && data.status.size() <= 25 && (
+          data.status == 'En Proceso' || data.status == 'Completado' || data.status == 'Entregado'
+        ) &&
+        data.dayKey is string && data.dayKey.size() == 10 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 3. Collection Rules
+
+    // A. /users/{userId} — PII Isolation & Zero Self-Assigned Admin Privilege
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrappedOwner() || (isVerified() && existing().uid == request.auth.uid);
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().role == 'tecnico' || (incoming().role == 'admin' && isBootstrappedOwner()));
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isOwner(userId) && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // B. /serviceOrders/{orderId} — Módulo de Recepción
+    match /serviceOrders/{orderId} {
+      allow get: if isValidId(orderId) && (
+        isAdmin() ||
+        (isVerified() && (existing().createdByUid == request.auth.uid || existing().assignedTechUid == request.auth.uid))
+      );
+
+      allow list: if isVerified() && (
+        isBootstrappedOwner() ||
+        existing().createdByUid == request.auth.uid ||
+        existing().assignedTechUid == request.auth.uid
+      );
+
+      allow create: if isVerified() &&
+        isValidId(orderId) &&
+        isValidServiceOrder(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(orderId) &&
+        isValidServiceOrder(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            existing().status != 'Entregado' &&
+            (existing().createdByUid == request.auth.uid || existing().assignedTechUid == request.auth.uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'preDiagnosis', 'estimatedCost', 'assignedTechUid', 'assignedTechName', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // C. /transactions/{txId} — Módulo Financiero (Ingresos y Egresos)
+    match /transactions/{txId} {
+      allow get: if isValidId(txId) && (
+        isAdmin() ||
+        (isVerified() && existing().createdByUid == request.auth.uid)
+      );
+
+      allow list: if isVerified() && (
+        isBootstrappedOwner() ||
+        existing().createdByUid == request.auth.uid
+      );
+
+      allow create: if isVerified() &&
+        isValidId(txId) &&
+        isValidTransaction(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (incoming().type == 'ingreso' && incoming().createdByRole == 'tecnico'));
+
+      allow update: if isVerified() &&
+        isValidId(txId) &&
+        isValidTransaction(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'concept', 'amount', 'paymentMethod', 'category', 'clientOrSupplier', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(txId) && isAdmin();
+    }
+
+    // D. /workLogs/{logId} — Módulo de Control de Técnicos
+    match /workLogs/{logId} {
+      allow get: if isValidId(logId) && (
+        isAdmin() ||
+        (isVerified() && existing().techUid == request.auth.uid)
+      );
+
+      allow list: if isVerified() && (
+        isBootstrappedOwner() ||
+        existing().techUid == request.auth.uid
+      );
+
+      allow create: if isVerified() &&
+        isValidId(logId) &&
+        isValidWorkLog(incoming()) &&
+        incoming().techUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(logId) &&
+        isValidWorkLog(incoming()) &&
+        incoming().techUid == existing().techUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            existing().techUid == request.auth.uid &&
+            existing().status != 'Entregado' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'actionTaken', 'partsUsed', 'amountCharged', 'paymentMethod', 'status', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+  }
+}

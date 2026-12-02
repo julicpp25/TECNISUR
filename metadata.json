@@ -1,0 +1,6 @@
+{
+  "name": "TechFix Pro — Gestión de Servicio Técnico y Finanzas",
+  "description": "Plataforma en tiempo real con Firebase y Google Sheets para gestión de recepción de computadoras e impresoras, control financiero (Efectivo/Yape) y panel operativo por roles (Administrador y Técnico).",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

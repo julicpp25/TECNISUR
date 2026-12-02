@@ -1,0 +1,449 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil de usuario del sistema con rol operativo (admin o tecnico).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID del usuario.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Nombre completo del administrador o técnico.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Correo electrónico autenticado.",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "role": {
+          "type": "string",
+          "description": "Nivel de acceso en la plataforma.",
+          "enum": ["admin", "tecnico"]
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Estado activo del usuario."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de registro."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de última actualización."
+        }
+      },
+      "required": ["uid", "name", "email", "role", "active", "createdAt", "updatedAt"]
+    },
+    "ServiceOrder": {
+      "title": "ServiceOrder",
+      "description": "Orden de recepción técnica de computadoras o impresoras.",
+      "type": "object",
+      "properties": {
+        "orderNumber": {
+          "type": "string",
+          "description": "Código correlativo de orden de ingreso (ej. ORD-2026-0001).",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "turnNumber": {
+          "type": "string",
+          "description": "Código de turno de atención (ej. T-001).",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "clientName": {
+          "type": "string",
+          "description": "Nombre completo del cliente.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "clientPhone": {
+          "type": "string",
+          "description": "Teléfono o WhatsApp del cliente.",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "clientDocument": {
+          "type": "string",
+          "description": "DNI o RUC del cliente.",
+          "minLength": 0,
+          "maxLength": 30
+        },
+        "deviceType": {
+          "type": "string",
+          "description": "Categoría de equipo recibido.",
+          "enum": [
+            "Laptop",
+            "PC Escritorio",
+            "Impresora Tinta",
+            "Impresora Láser",
+            "Impresora Matricial",
+            "Monitor / Periférico",
+            "Otro"
+          ]
+        },
+        "brandModel": {
+          "type": "string",
+          "description": "Marca y modelo del equipo.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "serialNumber": {
+          "type": "string",
+          "description": "Número de serie del equipo.",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "physicalState": {
+          "type": "string",
+          "description": "Estado físico detallado al momento de recepción.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "components": {
+          "type": "string",
+          "description": "Componentes y accesorios dejados (cargador, cables, bandejas, cartuchos).",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "preDiagnosis": {
+          "type": "string",
+          "description": "Falla reportada y prediagnóstico técnico inicial.",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "priority": {
+          "type": "string",
+          "description": "Nivel de prioridad del turno.",
+          "enum": ["Normal", "Alta", "Urgente"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Estado operativo del turno/equipo.",
+          "enum": [
+            "En Cola",
+            "En Diagnóstico",
+            "En Reparación",
+            "Listo para Entrega",
+            "Entregado"
+          ]
+        },
+        "estimatedCost": {
+          "type": "number",
+          "description": "Presupuesto estimado del servicio en soles (S/)."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "UID del usuario que recepcionó el equipo.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": {
+          "type": "string",
+          "description": "Nombre del usuario que recepcionó el equipo.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "assignedTechUid": {
+          "type": "string",
+          "description": "UID del técnico asignado.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "assignedTechName": {
+          "type": "string",
+          "description": "Nombre del técnico asignado.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "dayKey": {
+          "type": "string",
+          "description": "Fecha de ingreso en formato YYYY-MM-DD.",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de creación en servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de actualización en servidor."
+        }
+      },
+      "required": [
+        "orderNumber",
+        "turnNumber",
+        "clientName",
+        "clientPhone",
+        "clientDocument",
+        "deviceType",
+        "brandModel",
+        "serialNumber",
+        "physicalState",
+        "components",
+        "preDiagnosis",
+        "priority",
+        "status",
+        "estimatedCost",
+        "createdByUid",
+        "createdByName",
+        "assignedTechUid",
+        "assignedTechName",
+        "dayKey",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FinancialTransaction": {
+      "title": "FinancialTransaction",
+      "description": "Movimiento financiero de ingreso (servicios o venta de repuestos) o egreso operativo.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Tipo de movimiento financiero.",
+          "enum": ["ingreso", "egreso"]
+        },
+        "category": {
+          "type": "string",
+          "description": "Categoría contable del movimiento.",
+          "enum": [
+            "Servicio Técnico",
+            "Venta de Repuestos / Productos",
+            "Insumos y Repuestos",
+            "Servicios Básicos / Alquiler",
+            "Herramientas",
+            "Otros"
+          ]
+        },
+        "concept": {
+          "type": "string",
+          "description": "Descripción del servicio, producto vendido o gasto.",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "amount": {
+          "type": "number",
+          "description": "Monto de la operación en soles (S/)."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "description": "Canal de pago utilizado.",
+          "enum": ["Efectivo", "Yape"]
+        },
+        "relatedOrderId": {
+          "type": "string",
+          "description": "Número o ID de orden asociada (opcional).",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "clientOrSupplier": {
+          "type": "string",
+          "description": "Nombre del cliente o proveedor.",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "UID del usuario que registró la transacción.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": {
+          "type": "string",
+          "description": "Nombre del usuario que registró la transacción.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdByRole": {
+          "type": "string",
+          "description": "Rol del usuario al registrar la transacción.",
+          "enum": ["admin", "tecnico"]
+        },
+        "dayKey": {
+          "type": "string",
+          "description": "Clave de día YYYY-MM-DD.",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "weekKey": {
+          "type": "string",
+          "description": "Clave de semana ISO YYYY-Www.",
+          "minLength": 6,
+          "maxLength": 15
+        },
+        "monthKey": {
+          "type": "string",
+          "description": "Clave de mes YYYY-MM.",
+          "minLength": 7,
+          "maxLength": 7
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de creación en servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de actualización en servidor."
+        }
+      },
+      "required": [
+        "type",
+        "category",
+        "concept",
+        "amount",
+        "paymentMethod",
+        "relatedOrderId",
+        "clientOrSupplier",
+        "createdByUid",
+        "createdByName",
+        "createdByRole",
+        "dayKey",
+        "weekKey",
+        "monthKey",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TechnicianWorkLog": {
+      "title": "TechnicianWorkLog",
+      "description": "Registro operativo diario del trabajo técnico realizado.",
+      "type": "object",
+      "properties": {
+        "techUid": {
+          "type": "string",
+          "description": "UID del técnico que ejecutó el trabajo.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "techName": {
+          "type": "string",
+          "description": "Nombre del técnico.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "orderNumber": {
+          "type": "string",
+          "description": "Número de orden de ingreso vinculada.",
+          "minLength": 0,
+          "maxLength": 30
+        },
+        "deviceSummary": {
+          "type": "string",
+          "description": "Equipo intervenido (ej. Epson L3250 / Lenovo IdeaPad 3).",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "actionTaken": {
+          "type": "string",
+          "description": "Detalle del procedimiento técnico realizado.",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "serviceType": {
+          "type": "string",
+          "description": "Tipo de servicio técnico o venta ejecutada.",
+          "enum": [
+            "Mantenimiento Preventivo",
+            "Reparación Hardware",
+            "Formateo / Software",
+            "Reparación Impresora / Cabezal",
+            "Recarga / Sistema Continuo",
+            "Venta Directa / Repuesto"
+          ]
+        },
+        "partsUsed": {
+          "type": "string",
+          "description": "Repuestos o insumos utilizados en el servicio.",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "amountCharged": {
+          "type": "number",
+          "description": "Importe cobrado o valorizado en soles (S/)."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "description": "Medio de pago del servicio o pendiente.",
+          "enum": ["Efectivo", "Yape", "Pendiente"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Estado del trabajo técnico.",
+          "enum": ["En Proceso", "Completado", "Entregado"]
+        },
+        "dayKey": {
+          "type": "string",
+          "description": "Fecha del registro YYYY-MM-DD.",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de creación en servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de actualización en servidor."
+        }
+      },
+      "required": [
+        "techUid",
+        "techName",
+        "orderNumber",
+        "deviceSummary",
+        "actionTaken",
+        "serviceType",
+        "partsUsed",
+        "amountCharged",
+        "paymentMethod",
+        "status",
+        "dayKey",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfiles de usuarios con aislamiento de PII y control de roles (admin / tecnico)."
+    },
+    "/serviceOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/ServiceOrder" },
+      "description": "Órdenes de recepción de equipos con prioridades, estados de turnos, prediagnóstico y componentes."
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/FinancialTransaction" },
+      "description": "Ingresos por servicios y venta de repuestos y egresos operativos con métodos Efectivo y Yape."
+    },
+    "/workLogs/{logId}": {
+      "schema": { "$ref": "#/entities/TechnicianWorkLog" },
+      "description": "Registros de trabajo diario de cada técnico sin exposición del historial general."
+    }
+  }
+}
