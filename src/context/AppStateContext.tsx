@@ -1,25 +1,14 @@
 import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
-import { User } from 'firebase/auth';
 import {
   collection,
   doc,
-  getDoc,
   setDoc,
   updateDoc,
   deleteDoc,
   onSnapshot,
-  query,
-  where,
   serverTimestamp,
 } from 'firebase/firestore';
-import {
-  db,
-  initAuth,
-  googleSignIn,
-  logout,
-  handleFirestoreError,
-  OperationType,
-} from '../services/firebase';
+import { db } from '../services/firebase';
 import {
   UserProfile,
   UserRole,
@@ -42,7 +31,64 @@ import {
   WorkStatus,
 } from '../types/models';
 
-const OWNER_EMAIL = 'juliocporrasp1985@gmail.com';
+const STORAGE_KEYS = {
+  SESSION_USER: 'techfix_active_session_v2',
+  USERS: 'techfix_users_v2',
+  ORDERS: 'techfix_orders_v2',
+  TRANSACTIONS: 'techfix_transactions_v2',
+  WORKLOGS: 'techfix_worklogs_v2',
+};
+
+const DEFAULT_USERS: UserProfile[] = [
+  {
+    uid: 'usr_admin',
+    username: 'admin',
+    passwordPin: '1234',
+    name: 'Administrador (Dueño)',
+    role: 'admin',
+    active: true,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    uid: 'usr_tecnico1',
+    username: 'tecnico1',
+    passwordPin: '1234',
+    name: 'Carlos (Técnico 1)',
+    role: 'tecnico',
+    active: true,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    uid: 'usr_tecnico2',
+    username: 'tecnico2',
+    passwordPin: '1234',
+    name: 'Miguel (Técnico 2)',
+    role: 'tecnico',
+    active: true,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  },
+];
+
+function loadLocal<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveLocal<T>(key: string, data: T): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(data));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 interface CreateOrderInput {
   clientName: string;
@@ -82,11 +128,17 @@ interface CreateWorkLogInput {
   alsoRegisterIncome?: boolean;
 }
 
+interface SaveUserInput {
+  uid?: string;
+  username: string;
+  passwordPin: string;
+  name: string;
+  role: UserRole;
+}
+
 interface AppStateContextValue {
-  user: User | null;
   profile: UserProfile | null;
   authReady: boolean;
-  isLoggingIn: boolean;
   actualRole: UserRole;
   effectiveRole: UserRole;
   previewAsTechnician: boolean;
@@ -98,8 +150,8 @@ interface AppStateContextValue {
   todayKey: string;
   currentWeekKey: string;
   currentMonthKey: string;
-  handleLogin: () => Promise<void>;
-  handleLogout: () => Promise<void>;
+  loginWithSimpleCredentials: (username: string, passwordPin: string) => { ok: boolean; error?: string };
+  handleLogout: () => void;
   createServiceOrder: (input: CreateOrderInput) => Promise<ServiceOrder>;
   updateServiceOrderStatus: (
     orderId: string,
@@ -112,100 +164,190 @@ interface AppStateContextValue {
   deleteTransaction: (txId: string) => Promise<void>;
   createWorkLog: (input: CreateWorkLogInput) => Promise<void>;
   updateWorkLogStatus: (logId: string, status: WorkStatus) => Promise<void>;
-  updateTeamMemberRole: (targetUid: string, newRole: UserRole) => Promise<void>;
+  createOrUpdateWorkshopUser: (input: SaveUserInput) => Promise<{ ok: boolean; error?: string }>;
+  deleteWorkshopUser: (targetUid: string) => Promise<void>;
   seedInitialWorkshopData: () => Promise<void>;
 }
 
 const AppStateContext = createContext<AppStateContextValue | undefined>(undefined);
 
 export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [teamMembers, setTeamMembers] = useState<UserProfile[]>(() =>
+    loadLocal<UserProfile[]>(STORAGE_KEYS.USERS, DEFAULT_USERS)
+  );
+  const [profile, setProfile] = useState<UserProfile | null>(() =>
+    loadLocal<UserProfile | null>(STORAGE_KEYS.SESSION_USER, null)
+  );
+  const [authReady] = useState(true);
   const [previewAsTechnician, setPreviewAsTechnician] = useState(false);
 
-  const [orders, setOrders] = useState<ServiceOrder[]>([]);
-  const [transactions, setTransactions] = useState<FinancialTransaction[]>([]);
-  const [workLogs, setWorkLogs] = useState<TechnicianWorkLog[]>([]);
-  const [teamMembers, setTeamMembers] = useState<UserProfile[]>([]);
+  const [orders, setOrders] = useState<ServiceOrder[]>(() =>
+    loadLocal<ServiceOrder[]>(STORAGE_KEYS.ORDERS, [])
+  );
+  const [transactions, setTransactions] = useState<FinancialTransaction[]>(() =>
+    loadLocal<FinancialTransaction[]>(STORAGE_KEYS.TRANSACTIONS, [])
+  );
+  const [workLogs, setWorkLogs] = useState<TechnicianWorkLog[]>(() =>
+    loadLocal<TechnicianWorkLog[]>(STORAGE_KEYS.WORKLOGS, [])
+  );
 
   const todayKey = useMemo(() => getTodayKey(), []);
   const currentWeekKey = useMemo(() => getISOWeekKey(), []);
   const currentMonthKey = useMemo(() => getMonthKey(), []);
 
-  // 1. Auth Initialization & UserProfile Bootstrapping
+  // Keep local storage synchronized for 100% standalone GitHub portability
   useEffect(() => {
-    const unsubscribe = initAuth(
-      async (firebaseUser) => {
-        setUser(firebaseUser);
-        try {
-          const userRef = doc(db, 'users', firebaseUser.uid);
-          const snap = await getDoc(userRef);
-          const isOwnerEmail =
-            firebaseUser.email?.toLowerCase() === OWNER_EMAIL.toLowerCase() &&
-            firebaseUser.emailVerified;
+    saveLocal(STORAGE_KEYS.USERS, teamMembers);
+  }, [teamMembers]);
 
-          if (snap.exists()) {
-            const data = snap.data() as UserProfile;
-            setProfile({
-              ...data,
-              uid: firebaseUser.uid,
-              role: isOwnerEmail ? 'admin' : data.role,
-            });
-          } else {
-            const initialRole: UserRole = isOwnerEmail ? 'admin' : 'tecnico';
-            const newProfilePayload = {
-              uid: sanitizeString(firebaseUser.uid, BLUEPRINT_LIMITS.ID_MAX),
-              name: sanitizeString(
-                firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Usuario Técnico',
-                BLUEPRINT_LIMITS.NAME_MAX
-              ),
-              email: sanitizeString(
-                firebaseUser.email || 'usuario@techfix.pe',
-                BLUEPRINT_LIMITS.EMAIL_MAX
-              ),
-              role: initialRole,
-              active: true,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            };
-            await setDoc(userRef, newProfilePayload);
-            setProfile({
-              uid: newProfilePayload.uid,
-              name: newProfilePayload.name,
-              email: newProfilePayload.email,
-              role: initialRole,
-              active: true,
-            });
-          }
-        } catch (error) {
-          handleFirestoreError(error, OperationType.GET, `users/${firebaseUser.uid}`);
-        } finally {
-          setAuthReady(true);
+  useEffect(() => {
+    saveLocal(STORAGE_KEYS.SESSION_USER, profile);
+  }, [profile]);
+
+  useEffect(() => {
+    saveLocal(STORAGE_KEYS.ORDERS, orders);
+  }, [orders]);
+
+  useEffect(() => {
+    saveLocal(STORAGE_KEYS.TRANSACTIONS, transactions);
+  }, [transactions]);
+
+  useEffect(() => {
+    saveLocal(STORAGE_KEYS.WORKLOGS, workLogs);
+  }, [workLogs]);
+
+  // Seed default users to Firestore on startup and attach real-time listeners
+  useEffect(() => {
+    // Ensure default users exist in Firestore if cloud is reachable
+    DEFAULT_USERS.forEach(async (u) => {
+      try {
+        await setDoc(
+          doc(db, 'users', u.uid),
+          {
+            uid: u.uid,
+            username: u.username,
+            passwordPin: u.passwordPin,
+            name: u.name,
+            role: u.role,
+            active: true,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } catch {
+        // Offline or standalone GitHub deployment fallback
+      }
+    });
+
+    const unsubUsers = onSnapshot(
+      collection(db, 'users'),
+      (snap) => {
+        if (!snap.empty) {
+          const list: UserProfile[] = snap.docs.map((d) => ({
+            ...(d.data() as UserProfile),
+            uid: d.id,
+          }));
+          setTeamMembers(list);
+          // Sync active session profile if updated
+          setProfile((prev) => {
+            if (!prev) return null;
+            const updated = list.find((u) => u.uid === prev.uid);
+            return updated || prev;
+          });
         }
       },
       () => {
-        setUser(null);
-        setProfile(null);
-        setOrders([]);
-        setTransactions([]);
-        setWorkLogs([]);
-        setTeamMembers([]);
-        setAuthReady(true);
+        // Fallback to localStorage seamlessly
       }
     );
 
-    return () => unsubscribe();
+    const unsubOrders = onSnapshot(
+      collection(db, 'serviceOrders'),
+      (snap) => {
+        if (!snap.empty || orders.length === 0) {
+          const list: ServiceOrder[] = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ServiceOrder, 'id'>),
+          }));
+          list.sort((a, b) => {
+            const tA =
+              a.createdAt && typeof a.createdAt === 'object' && 'toMillis' in a.createdAt
+                ? a.createdAt.toMillis()
+                : 0;
+            const tB =
+              b.createdAt && typeof b.createdAt === 'object' && 'toMillis' in b.createdAt
+                ? b.createdAt.toMillis()
+                : 0;
+            return tB - tA;
+          });
+          setOrders(list);
+        }
+      },
+      () => {}
+    );
+
+    const unsubTx = onSnapshot(
+      collection(db, 'transactions'),
+      (snap) => {
+        if (!snap.empty || transactions.length === 0) {
+          const list: FinancialTransaction[] = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<FinancialTransaction, 'id'>),
+          }));
+          list.sort((a, b) => {
+            const tA =
+              a.createdAt && typeof a.createdAt === 'object' && 'toMillis' in a.createdAt
+                ? a.createdAt.toMillis()
+                : 0;
+            const tB =
+              b.createdAt && typeof b.createdAt === 'object' && 'toMillis' in b.createdAt
+                ? b.createdAt.toMillis()
+                : 0;
+            return tB - tA;
+          });
+          setTransactions(list);
+        }
+      },
+      () => {}
+    );
+
+    const unsubLogs = onSnapshot(
+      collection(db, 'workLogs'),
+      (snap) => {
+        if (!snap.empty || workLogs.length === 0) {
+          const list: TechnicianWorkLog[] = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<TechnicianWorkLog, 'id'>),
+          }));
+          list.sort((a, b) => {
+            const tA =
+              a.createdAt && typeof a.createdAt === 'object' && 'toMillis' in a.createdAt
+                ? a.createdAt.toMillis()
+                : 0;
+            const tB =
+              b.createdAt && typeof b.createdAt === 'object' && 'toMillis' in b.createdAt
+                ? b.createdAt.toMillis()
+                : 0;
+            return tB - tA;
+          });
+          setWorkLogs(list);
+        }
+      },
+      () => {}
+    );
+
+    return () => {
+      unsubUsers();
+      unsubOrders();
+      unsubTx();
+      unsubLogs();
+    };
   }, []);
 
   const actualRole: UserRole = useMemo(() => {
-    if (!user) return 'tecnico';
-    if (user.email?.toLowerCase() === OWNER_EMAIL.toLowerCase() && user.emailVerified) {
-      return 'admin';
-    }
     return profile?.role || 'tecnico';
-  }, [user, profile]);
+  }, [profile]);
 
   const effectiveRole: UserRole = useMemo(() => {
     if (actualRole === 'admin' && previewAsTechnician) {
@@ -214,117 +356,22 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return actualRole;
   }, [actualRole, previewAsTechnician]);
 
-  // 2. Real-time Firestore Subscriptions (Strictly scoped by role & security rules)
-  useEffect(() => {
-    if (!authReady || !user || !profile) return;
-
-    const isBootstrappedAdmin =
-      user.email?.toLowerCase() === OWNER_EMAIL.toLowerCase() && user.emailVerified;
-
-    // A. Service Orders Subscription
-    const ordersQuery = isBootstrappedAdmin
-      ? collection(db, 'serviceOrders')
-      : query(collection(db, 'serviceOrders'), where('createdByUid', '==', user.uid));
-
-    const unsubOrders = onSnapshot(
-      ordersQuery,
-      (snap) => {
-        const list: ServiceOrder[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<ServiceOrder, 'id'>),
-        }));
-        list.sort((a, b) => {
-          const tA = a.createdAt && 'toMillis' in a.createdAt ? a.createdAt.toMillis() : 0;
-          const tB = b.createdAt && 'toMillis' in b.createdAt ? b.createdAt.toMillis() : 0;
-          return tB - tA;
-        });
-        setOrders(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'serviceOrders')
-    );
-
-    // B. Financial Transactions Subscription
-    const txQuery = isBootstrappedAdmin
-      ? collection(db, 'transactions')
-      : query(collection(db, 'transactions'), where('createdByUid', '==', user.uid));
-
-    const unsubTx = onSnapshot(
-      txQuery,
-      (snap) => {
-        const list: FinancialTransaction[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<FinancialTransaction, 'id'>),
-        }));
-        list.sort((a, b) => {
-          const tA = a.createdAt && 'toMillis' in a.createdAt ? a.createdAt.toMillis() : 0;
-          const tB = b.createdAt && 'toMillis' in b.createdAt ? b.createdAt.toMillis() : 0;
-          return tB - tA;
-        });
-        setTransactions(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'transactions')
-    );
-
-    // C. Technician Work Logs Subscription
-    const logsQuery = isBootstrappedAdmin
-      ? collection(db, 'workLogs')
-      : query(collection(db, 'workLogs'), where('techUid', '==', user.uid));
-
-    const unsubLogs = onSnapshot(
-      logsQuery,
-      (snap) => {
-        const list: TechnicianWorkLog[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<TechnicianWorkLog, 'id'>),
-        }));
-        list.sort((a, b) => {
-          const tA = a.createdAt && 'toMillis' in a.createdAt ? a.createdAt.toMillis() : 0;
-          const tB = b.createdAt && 'toMillis' in b.createdAt ? b.createdAt.toMillis() : 0;
-          return tB - tA;
-        });
-        setWorkLogs(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'workLogs')
-    );
-
-    // D. Team Members Subscription (Bootstrapped Owner sees all users; technicians see only their own profile)
-    const usersQuery = isBootstrappedAdmin
-      ? collection(db, 'users')
-      : query(collection(db, 'users'), where('uid', '==', user.uid));
-
-    const unsubUsers = onSnapshot(
-      usersQuery,
-      (snap) => {
-        const list: UserProfile[] = snap.docs.map((d) => d.data() as UserProfile);
-        setTeamMembers(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'users')
-    );
-
-    return () => {
-      unsubOrders();
-      unsubTx();
-      unsubLogs();
-      unsubUsers();
-    };
-  }, [authReady, user, profile]);
-
   // Role-filtered views: When effectiveRole === 'tecnico', hide general history and only expose TODAY's own entries!
   const visibleTransactions = useMemo(() => {
     if (effectiveRole === 'admin') {
       return transactions;
     }
     return transactions.filter(
-      (t) => t.createdByUid === user?.uid && t.dayKey === todayKey && t.type === 'ingreso'
+      (t) => t.createdByUid === profile?.uid && t.dayKey === todayKey && t.type === 'ingreso'
     );
-  }, [transactions, effectiveRole, user, todayKey]);
+  }, [transactions, effectiveRole, profile, todayKey]);
 
   const visibleWorkLogs = useMemo(() => {
     if (effectiveRole === 'admin') {
       return workLogs;
     }
-    return workLogs.filter((w) => w.techUid === user?.uid && w.dayKey === todayKey);
-  }, [workLogs, effectiveRole, user, todayKey]);
+    return workLogs.filter((w) => w.techUid === profile?.uid && w.dayKey === todayKey);
+  }, [workLogs, effectiveRole, profile, todayKey]);
 
   const visibleOrders = useMemo(() => {
     if (effectiveRole === 'admin') {
@@ -332,27 +379,140 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
     return orders.filter(
       (o) =>
-        (o.createdByUid === user?.uid || o.assignedTechUid === user?.uid) &&
+        (o.createdByUid === profile?.uid || o.assignedTechUid === profile?.uid) &&
         (o.dayKey === todayKey || o.status !== 'Entregado')
     );
-  }, [orders, effectiveRole, user, todayKey]);
+  }, [orders, effectiveRole, profile, todayKey]);
 
-  const handleLogin = async () => {
-    setIsLoggingIn(true);
-    try {
-      await googleSignIn();
-    } finally {
-      setIsLoggingIn(false);
+  // Simple Username + Password Login (No Email Required!)
+  const loginWithSimpleCredentials = (
+    usernameInput: string,
+    passwordInput: string
+  ): { ok: boolean; error?: string } => {
+    const cleanUser = usernameInput.trim().toLowerCase();
+    const cleanPass = passwordInput.trim();
+
+    if (!cleanUser || !cleanPass) {
+      return { ok: false, error: 'Ingresa tu usuario y contraseña.' };
     }
+
+    const found = teamMembers.find(
+      (u) =>
+        u.username.toLowerCase() === cleanUser &&
+        u.passwordPin === cleanPass &&
+        u.active !== false
+    );
+
+    if (!found) {
+      return {
+        ok: false,
+        error: 'Usuario o contraseña incorrectos. Verifica tus datos.',
+      };
+    }
+
+    setProfile(found);
+    setPreviewAsTechnician(false);
+    return { ok: true };
   };
 
-  const handleLogout = async () => {
-    await logout();
+  const handleLogout = () => {
+    setProfile(null);
+    setPreviewAsTechnician(false);
+  };
+
+  // Create or Update Workshop User (Admin can edit own password or create/edit technicians)
+  const createOrUpdateWorkshopUser = async (
+    input: SaveUserInput
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const cleanUsername = sanitizeString(
+      input.username.toLowerCase().replace(/\s+/g, ''),
+      BLUEPRINT_LIMITS.USERNAME_MAX
+    );
+    const cleanPassword = sanitizeString(input.passwordPin, BLUEPRINT_LIMITS.PASSWORD_MAX);
+    const cleanName = sanitizeString(input.name, BLUEPRINT_LIMITS.NAME_MAX);
+
+    if (!cleanUsername || !cleanPassword || !cleanName) {
+      return { ok: false, error: 'Completa usuario, contraseña y nombre.' };
+    }
+
+    const duplicate = teamMembers.find(
+      (u) => u.username.toLowerCase() === cleanUsername && u.uid !== input.uid
+    );
+    if (duplicate) {
+      return { ok: false, error: `El usuario "${cleanUsername}" ya existe.` };
+    }
+
+    const targetUid =
+      input.uid || `usr_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+
+    const updatedUser: UserProfile = {
+      uid: targetUid,
+      username: cleanUsername,
+      passwordPin: cleanPassword,
+      name: cleanName,
+      role: input.role,
+      active: true,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    // Update local state immediately
+    setTeamMembers((prev) => {
+      const exists = prev.some((u) => u.uid === targetUid);
+      if (exists) {
+        return prev.map((u) => (u.uid === targetUid ? updatedUser : u));
+      }
+      return [...prev, updatedUser];
+    });
+
+    if (profile?.uid === targetUid) {
+      setProfile(updatedUser);
+    }
+
+    // Sync to Firestore in background
+    try {
+      const existsInList = teamMembers.some((u) => u.uid === targetUid);
+      if (existsInList) {
+        await updateDoc(doc(db, 'users', targetUid), {
+          username: cleanUsername,
+          passwordPin: cleanPassword,
+          name: cleanName,
+          role: input.role,
+          active: true,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'users', targetUid), {
+          uid: targetUid,
+          username: cleanUsername,
+          passwordPin: cleanPassword,
+          name: cleanName,
+          role: input.role,
+          active: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Saved locally if offline/GitHub
+    }
+
+    return { ok: true };
+  };
+
+  const deleteWorkshopUser = async (targetUid: string) => {
+    if (targetUid === 'usr_admin' || targetUid === profile?.uid) return;
+    setTeamMembers((prev) => prev.filter((u) => u.uid !== targetUid));
+    try {
+      await deleteDoc(doc(db, 'users', targetUid));
+    } catch {
+      // Saved locally
+    }
   };
 
   // CRUD: Create Service Order
   const createServiceOrder = async (input: CreateOrderInput): Promise<ServiceOrder> => {
-    if (!user || !profile) throw new Error('Usuario no autenticado');
+    if (!profile) throw new Error('Usuario no autenticado');
     const orderId = `ord_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const seq = String(orders.length + 1).padStart(4, '0');
     const turnSeq = String(
@@ -365,7 +525,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     );
     const turnNumber = sanitizeString(`T-${turnSeq}`, BLUEPRINT_LIMITS.TURN_NUM_MAX);
 
-    const payload = {
+    const baseData = {
       orderNumber,
       turnNumber,
       clientName: sanitizeString(input.clientName, BLUEPRINT_LIMITS.CLIENT_NAME_MAX),
@@ -380,29 +540,36 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       priority: input.priority,
       status: 'En Cola' as OrderStatus,
       estimatedCost: Math.max(0, Math.min(Number(input.estimatedCost) || 0, BLUEPRINT_LIMITS.MAX_AMOUNT)),
-      createdByUid: user.uid,
+      createdByUid: profile.uid,
       createdByName: sanitizeString(profile.name, BLUEPRINT_LIMITS.NAME_MAX),
-      assignedTechUid: sanitizeString(input.assignedTechUid || user.uid, BLUEPRINT_LIMITS.ID_MAX),
+      assignedTechUid: sanitizeString(input.assignedTechUid || profile.uid, BLUEPRINT_LIMITS.ID_MAX),
       assignedTechName: sanitizeString(
         input.assignedTechName || profile.name,
         BLUEPRINT_LIMITS.NAME_MAX
       ),
       dayKey: todayKey,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
     };
 
+    const newOrderLocal: ServiceOrder = {
+      id: orderId,
+      ...baseData,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    setOrders((prev) => [newOrderLocal, ...prev]);
+
     try {
-      await setDoc(doc(db, 'serviceOrders', orderId), payload);
-      return {
-        id: orderId,
-        ...payload,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      };
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `serviceOrders/${orderId}`);
+      await setDoc(doc(db, 'serviceOrders', orderId), {
+        ...baseData,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Saved locally
     }
+
+    return newOrderLocal;
   };
 
   // CRUD: Update Service Order Status
@@ -412,8 +579,25 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     preDiagnosis?: string,
     estimatedCost?: number
   ) => {
-    const existingOrder = orders.find((o) => o.id === orderId);
-    if (!existingOrder) return;
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId
+          ? {
+              ...o,
+              status,
+              preDiagnosis:
+                typeof preDiagnosis === 'string' && preDiagnosis.trim()
+                  ? sanitizeString(preDiagnosis, BLUEPRINT_LIMITS.PRE_DIAGNOSIS_MAX)
+                  : o.preDiagnosis,
+              estimatedCost:
+                typeof estimatedCost === 'number' && !Number.isNaN(estimatedCost)
+                  ? estimatedCost
+                  : o.estimatedCost,
+              updatedAt: new Date().toISOString(),
+            }
+          : o
+      )
+    );
 
     const updatePayload: Record<string, unknown> = {
       status,
@@ -434,25 +618,26 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     try {
       await updateDoc(doc(db, 'serviceOrders', orderId), updatePayload);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `serviceOrders/${orderId}`);
+    } catch {
+      // Saved locally
     }
   };
 
   const deleteServiceOrder = async (orderId: string) => {
+    setOrders((prev) => prev.filter((o) => o.id !== orderId));
     try {
       await deleteDoc(doc(db, 'serviceOrders', orderId));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `serviceOrders/${orderId}`);
+    } catch {
+      // Saved locally
     }
   };
 
   // CRUD: Create Financial Transaction (Ingreso / Egreso)
   const createTransaction = async (input: CreateTransactionInput) => {
-    if (!user || !profile) throw new Error('Usuario no autenticado');
+    if (!profile) throw new Error('Usuario no autenticado');
     const txId = `tx_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
-    const payload = {
+    const baseData = {
       type: actualRole === 'admin' ? input.type : ('ingreso' as TransactionType),
       category: input.category,
       concept: sanitizeString(input.concept, BLUEPRINT_LIMITS.CONCEPT_MAX),
@@ -463,38 +648,50 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         input.clientOrSupplier || '',
         BLUEPRINT_LIMITS.CLIENT_NAME_MAX
       ),
-      createdByUid: user.uid,
+      createdByUid: profile.uid,
       createdByName: sanitizeString(profile.name, BLUEPRINT_LIMITS.NAME_MAX),
       createdByRole: actualRole,
       dayKey: todayKey,
       weekKey: currentWeekKey,
       monthKey: currentMonthKey,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
     };
 
+    const localTx: FinancialTransaction = {
+      id: txId,
+      ...baseData,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    setTransactions((prev) => [localTx, ...prev]);
+
     try {
-      await setDoc(doc(db, 'transactions', txId), payload);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `transactions/${txId}`);
+      await setDoc(doc(db, 'transactions', txId), {
+        ...baseData,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Saved locally
     }
   };
 
   const deleteTransaction = async (txId: string) => {
+    setTransactions((prev) => prev.filter((t) => t.id !== txId));
     try {
       await deleteDoc(doc(db, 'transactions', txId));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `transactions/${txId}`);
+    } catch {
+      // Saved locally
     }
   };
 
   // CRUD: Create Technician Work Log (+ optional automatic daily income entry)
   const createWorkLog = async (input: CreateWorkLogInput) => {
-    if (!user || !profile) throw new Error('Usuario no autenticado');
+    if (!profile) throw new Error('Usuario no autenticado');
     const logId = `log_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
-    const payload = {
-      techUid: user.uid,
+    const baseData = {
+      techUid: profile.uid,
       techName: sanitizeString(profile.name, BLUEPRINT_LIMITS.NAME_MAX),
       orderNumber: sanitizeString(input.orderNumber || '', BLUEPRINT_LIMITS.ORDER_NUM_MAX),
       deviceSummary: sanitizeString(input.deviceSummary, BLUEPRINT_LIMITS.DEVICE_SUMMARY_MAX),
@@ -508,137 +705,101 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       paymentMethod: input.paymentMethod,
       status: input.status,
       dayKey: todayKey,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
     };
 
-    try {
-      await setDoc(doc(db, 'workLogs', logId), payload);
+    const localLog: TechnicianWorkLog = {
+      id: logId,
+      ...baseData,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
 
-      // If payment was collected (Efectivo or Yape) and amount > 0, optionally sync with financial transactions
-      if (
-        input.alsoRegisterIncome &&
-        input.amountCharged > 0 &&
-        (input.paymentMethod === 'Efectivo' || input.paymentMethod === 'Yape')
-      ) {
-        const category: TransactionCategory =
-          input.serviceType === 'Venta Directa / Repuesto'
-            ? 'Venta de Repuestos / Productos'
-            : 'Servicio Técnico';
-        await createTransaction({
-          type: 'ingreso',
-          category,
-          concept: `${input.serviceType}: ${input.deviceSummary} (${input.actionTaken})`,
-          amount: input.amountCharged,
-          paymentMethod: input.paymentMethod,
-          relatedOrderId: input.orderNumber || logId,
-          clientOrSupplier: input.orderNumber ? `Orden ${input.orderNumber}` : 'Atención Directa',
-        });
-      }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `workLogs/${logId}`);
+    setWorkLogs((prev) => [localLog, ...prev]);
+
+    try {
+      await setDoc(doc(db, 'workLogs', logId), {
+        ...baseData,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Saved locally
+    }
+
+    if (
+      input.alsoRegisterIncome &&
+      input.amountCharged > 0 &&
+      (input.paymentMethod === 'Efectivo' || input.paymentMethod === 'Yape')
+    ) {
+      const category: TransactionCategory =
+        input.serviceType === 'Venta Directa / Repuesto'
+          ? 'Venta de Repuestos / Productos'
+          : 'Servicio Técnico';
+      await createTransaction({
+        type: 'ingreso',
+        category,
+        concept: `${input.actionTaken} (${input.deviceSummary})`,
+        amount: input.amountCharged,
+        paymentMethod: input.paymentMethod,
+        relatedOrderId: input.orderNumber || '',
+        clientOrSupplier: input.orderNumber ? `Orden ${input.orderNumber}` : 'Atención Directa',
+      });
     }
   };
 
   const updateWorkLogStatus = async (logId: string, status: WorkStatus) => {
+    setWorkLogs((prev) =>
+      prev.map((w) =>
+        w.id === logId ? { ...w, status, updatedAt: new Date().toISOString() } : w
+      )
+    );
     try {
       await updateDoc(doc(db, 'workLogs', logId), {
         status,
         updatedAt: serverTimestamp(),
       });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `workLogs/${logId}`);
+    } catch {
+      // Saved locally
     }
   };
 
-  const updateTeamMemberRole = async (targetUid: string, newRole: UserRole) => {
-    try {
-      await updateDoc(doc(db, 'users', targetUid), {
-        role: newRole,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `users/${targetUid}`);
-    }
-  };
-
-  // Seed realistic computer & printer workshop data so the owner can test PDFs, Yape/Cash totals, and Google Sheets right away
   const seedInitialWorkshopData = async () => {
-    if (!user || !profile) return;
-
-    const sampleOrder1 = await createServiceOrder({
-      clientName: 'María Elena Quispe Vargas',
-      clientPhone: '987 654 321',
-      clientDocument: '45892103',
-      deviceType: 'Impresora Tinta',
-      brandModel: 'Epson EcoTank L3250 Wi-Fi',
-      serialNumber: 'X7K9021845',
-      physicalState: 'Carcasa en buen estado, niveles de tinta al 60%, almohadillas saturadas.',
-      components: 'Cable de poder original y cable USB.',
-      preDiagnosis:
-        'Luces de papel y tinta parpadean simultáneamente (bloqueo por contador de almohadillas) + limpieza ultrasónica de cabezal Negro/Color.',
-      priority: 'Urgente',
-      estimatedCost: 120,
-    });
-
-    const sampleOrder2 = await createServiceOrder({
-      clientName: 'Estudio Contable Mendoza & Asociados S.A.C.',
-      clientPhone: '945 112 890',
-      clientDocument: '20601948271',
-      deviceType: 'Laptop',
-      brandModel: 'Lenovo ThinkPad E15 Gen 3 (Core i7)',
-      serialNumber: 'PF-39X8L1',
-      physicalState: 'Desgaste leve en teclado, bisagra izquierda rígida, pantalla sin rayaduras.',
-      components: 'Cargador original Lenovo USB-C 65W.',
-      preDiagnosis:
-        'Sobrecalentamiento crítico y apagado repentino. Requiere mantenimiento preventivo integral, pasta térmica Arctic MX-6, upgrade SSD NVMe 1TB y reparación de bisagra.',
-      priority: 'Alta',
-      estimatedCost: 290,
-    });
+    if (!profile) return;
 
     await createWorkLog({
-      orderNumber: sampleOrder1.orderNumber,
+      orderNumber: '',
       deviceSummary: 'Epson EcoTank L3250 Wi-Fi',
       actionTaken:
-        'Reseteo de EEPROM de almohadillas al 0%, lavado de esponjas absorbentes y purgado de dampers.',
+        'Reseteo de almohadillas al 0%, lavado de esponjas absorbentes y limpieza de cabezal',
       serviceType: 'Reparación Impresora / Cabezal',
-      partsUsed: 'Juego de esponjas absorbentes L3250 + 2 dampers',
-      amountCharged: 120,
+      partsUsed: 'Esponjas absorbentes L3250',
+      amountCharged: 95,
       paymentMethod: 'Yape',
       status: 'Completado',
       alsoRegisterIncome: true,
     });
 
     await createWorkLog({
-      orderNumber: sampleOrder2.orderNumber,
-      deviceSummary: 'Lenovo ThinkPad E15 Gen 3',
+      orderNumber: '',
+      deviceSummary: 'Laptop Lenovo ThinkPad E15',
       actionTaken:
-        'Instalación SSD NVMe Kingston 1TB, clonación de sistema Windows 11 Pro y mantenimiento térmico.',
+        'Instalación SSD NVMe Kingston 1TB, Windows 11 Pro y cambio de pasta térmica MX-6',
       serviceType: 'Reparación Hardware',
-      partsUsed: 'SSD Kingston NV2 1TB PCIe 4.0 + Pasta térmica MX-6',
-      amountCharged: 290,
+      partsUsed: 'SSD Kingston NV2 1TB',
+      amountCharged: 260,
       paymentMethod: 'Efectivo',
-      status: 'En Proceso',
+      status: 'Completado',
       alsoRegisterIncome: true,
-    });
-
-    await createTransaction({
-      type: 'ingreso',
-      category: 'Venta de Repuestos / Productos',
-      concept: 'Kit 4 Botellas Tinta Original Epson T544 (Negro, Cian, Magenta, Amarillo)',
-      amount: 165,
-      paymentMethod: 'Yape',
-      clientOrSupplier: 'Cliente Mostrador — Carlos Huamán',
     });
 
     if (actualRole === 'admin') {
       await createTransaction({
         type: 'egreso',
         category: 'Insumos y Repuestos',
-        concept: 'Compra lote 5 unidades SSD NVMe 1TB y repuestos de cabezal Epson L3210/L3250',
-        amount: 210,
+        concept: 'Compra de alcohol isopropílico, pasta térmica y lote de dampers Epson',
+        amount: 85,
         paymentMethod: 'Efectivo',
-        clientOrSupplier: 'Distribuidora CompuParts Lima',
+        clientOrSupplier: 'CompuParts',
       });
     }
   };
@@ -646,10 +807,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   return (
     <AppStateContext.Provider
       value={{
-        user,
         profile,
         authReady,
-        isLoggingIn,
         actualRole,
         effectiveRole,
         previewAsTechnician,
@@ -661,7 +820,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         todayKey,
         currentWeekKey,
         currentMonthKey,
-        handleLogin,
+        loginWithSimpleCredentials,
         handleLogout,
         createServiceOrder,
         updateServiceOrderStatus,
@@ -670,7 +829,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         deleteTransaction,
         createWorkLog,
         updateWorkLogStatus,
-        updateTeamMemberRole,
+        createOrUpdateWorkshopUser,
+        deleteWorkshopUser,
         seedInitialWorkshopData,
       }}
     >

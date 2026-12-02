@@ -7,6 +7,10 @@ import {
   Lock,
   ChevronDown,
   ChevronUp,
+  Edit3,
+  Trash2,
+  KeyRound,
+  Check,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import {
@@ -14,6 +18,7 @@ import {
   WorkPaymentMethod,
   WorkStatus,
   UserRole,
+  UserProfile,
   formatCurrency,
   formatTimestamp,
 } from '../types/models';
@@ -35,7 +40,6 @@ const WORK_PAYMENT_METHODS: WorkPaymentMethod[] = ['Efectivo', 'Yape', 'Pendient
 
 export const TechnicianModule: React.FC = () => {
   const {
-    user,
     profile,
     orders,
     workLogs,
@@ -45,7 +49,8 @@ export const TechnicianModule: React.FC = () => {
     todayKey,
     createWorkLog,
     updateWorkLogStatus,
-    updateTeamMemberRole,
+    createOrUpdateWorkshopUser,
+    deleteWorkshopUser,
   } = useAppState();
 
   const [showOptionalOrderLink, setShowOptionalOrderLink] = useState(false);
@@ -63,6 +68,14 @@ export const TechnicianModule: React.FC = () => {
   // Admin filter on technician logs
   const [onlyTodayAdminFilter, setOnlyTodayAdminFilter] = useState(false);
 
+  // User & Password Editor States (Admin only: create/edit simple usernames and passwords)
+  const [editingUid, setEditingUid] = useState<string | undefined>(undefined);
+  const [formUsername, setFormUsername] = useState('');
+  const [formPasswordPin, setFormPasswordPin] = useState('');
+  const [formName, setFormName] = useState('');
+  const [formRole, setFormRole] = useState<UserRole>('tecnico');
+  const [userFormMsg, setUserFormMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
   const handleSelectOrder = (orderNum: string) => {
     setSelectedOrderNumber(orderNum);
     const found = orders.find((o) => o.orderNumber === orderNum);
@@ -74,7 +87,7 @@ export const TechnicianModule: React.FC = () => {
     }
   };
 
-  // Voice Dictation Handler for Technicians: extracts what was done + final price + device summary
+  // Voice Dictation Handler for Technicians
   const handleVoiceParsed = (parsed: ParsedVoiceEntry) => {
     if (parsed.description) {
       setActionTaken(parsed.description);
@@ -138,22 +151,62 @@ export const TechnicianModule: React.FC = () => {
     }
   };
 
+  const handleStartEditUser = (member: UserProfile) => {
+    setEditingUid(member.uid);
+    setFormUsername(member.username);
+    setFormPasswordPin(member.passwordPin);
+    setFormName(member.name);
+    setFormRole(member.role);
+    setUserFormMsg(null);
+  };
+
+  const handleResetUserForm = () => {
+    setEditingUid(undefined);
+    setFormUsername('');
+    setFormPasswordPin('');
+    setFormName('');
+    setFormRole('tecnico');
+  };
+
+  const handleSaveUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUserFormMsg(null);
+    const res = await createOrUpdateWorkshopUser({
+      uid: editingUid,
+      username: formUsername,
+      passwordPin: formPasswordPin,
+      name: formName,
+      role: formRole,
+    });
+    if (!res.ok) {
+      setUserFormMsg({ type: 'err', text: res.error || 'Error al guardar usuario' });
+    } else {
+      setUserFormMsg({
+        type: 'ok',
+        text: editingUid
+          ? `Usuario "${formUsername}" y su contraseña actualizados.`
+          : `Nuevo usuario "${formUsername}" creado con éxito.`,
+      });
+      handleResetUserForm();
+    }
+  };
+
   // Technician sees strictly TODAY's own logs; Admin can toggle today vs all
   const displayedLogs = useMemo(() => {
     if (effectiveRole !== 'admin') {
-      return workLogs.filter((w) => w.techUid === user?.uid && w.dayKey === todayKey);
+      return workLogs.filter((w) => w.techUid === profile?.uid && w.dayKey === todayKey);
     }
     if (onlyTodayAdminFilter) {
       return workLogs.filter((w) => w.dayKey === todayKey);
     }
     return workLogs;
-  }, [workLogs, effectiveRole, user, todayKey, onlyTodayAdminFilter]);
+  }, [workLogs, effectiveRole, profile, todayKey, onlyTodayAdminFilter]);
 
   const todayStats = useMemo(() => {
     const todayLogs = workLogs.filter(
       (w) =>
         w.dayKey === todayKey &&
-        (effectiveRole === 'admin' || w.techUid === user?.uid)
+        (effectiveRole === 'admin' || w.techUid === profile?.uid)
     );
     const totalAmount = todayLogs.reduce((acc, w) => acc + (w.amountCharged || 0), 0);
     const completedCount = todayLogs.filter(
@@ -164,7 +217,7 @@ export const TechnicianModule: React.FC = () => {
       completedCount,
       totalAmount,
     };
-  }, [workLogs, todayKey, effectiveRole, user]);
+  }, [workLogs, todayKey, effectiveRole, profile]);
 
   return (
     <div className="space-y-8">
@@ -179,12 +232,12 @@ export const TechnicianModule: React.FC = () => {
           <div>
             <h2 className="text-sm font-bold text-slate-900">
               {effectiveRole === 'admin'
-                ? 'Control Operativo de Técnicos — Vista Administrador'
+                ? 'Control Operativo de Técnicos y Contraseñas — Vista Administrador'
                 : `Panel Rápido por Voz del Técnico — ${profile?.name || 'Técnico'} (${todayKey})`}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               {effectiveRole === 'admin'
-                ? 'Supervisa todos los servicios ejecutados en tiempo real y gestiona los permisos (Admin / Técnico) del personal.'
+                ? 'Supervisa todos los servicios ejecutados y edita libremente los usuarios y contraseñas (sin requerir correos).'
                 : 'Sin orden de ingreso obligatoria: Pulsa el micrófono, dicta qué hiciste y di el costo al final. El historial general está oculto.'}
             </p>
           </div>
@@ -206,7 +259,7 @@ export const TechnicianModule: React.FC = () => {
         </div>
       </div>
 
-      {/* Main Split: Daily Work Log Form with Voice Button (Left 5 cols) + Daily Logs & Team Role Management (Right 7 cols) */}
+      {/* Main Split: Daily Work Log Form with Voice Button (Left 5 cols) + Daily Logs & Team Password Management (Right 7 cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left 5 cols: Technician Daily Work Registration Form */}
         <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
@@ -427,14 +480,188 @@ export const TechnicianModule: React.FC = () => {
           </form>
         </section>
 
-        {/* Right 7 cols: Daily Work Logs List + Admin Role Control */}
+        {/* Right 7 cols: Daily Work Logs List + Admin Simple User & Password Management */}
         <div className="lg:col-span-7 space-y-6">
+          {/* Admin Only: Simple Username & Password Management (Edit Admin password + Create/Edit Technicians) */}
+          {actualRole === 'admin' && effectiveRole === 'admin' && (
+            <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+              <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+                <UserCheck className="w-5 h-5 text-blue-600 shrink-0" />
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    02. Usuarios Simples y Contraseñas Editables (Admin y Técnicos)
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Edita la contraseña del usuario <strong>admin</strong> o crea y cambia la contraseña de tus técnicos sin usar correos electrónicos.
+                  </p>
+                </div>
+              </div>
+
+              {/* Form to Create or Edit User & Password */}
+              <form
+                onSubmit={handleSaveUser}
+                className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-blue-600" />
+                    {editingUid
+                      ? `Editando Usuario / Contraseña (${formUsername})`
+                      : 'Crear Nuevo Técnico o Administrador'}
+                  </span>
+                  {editingUid && (
+                    <button
+                      type="button"
+                      onClick={handleResetUserForm}
+                      className="text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      Cancelar edición
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Usuario Simple *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={formUsername}
+                      onChange={(e) => setFormUsername(e.target.value)}
+                      placeholder="ej. admin o tecnico3"
+                      className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-200 rounded-lg focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Contraseña *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={formPasswordPin}
+                      onChange={(e) => setFormPasswordPin(e.target.value)}
+                      placeholder="ej. 1234"
+                      className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-200 rounded-lg focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Nombre Visible *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={formName}
+                      onChange={(e) => setFormName(e.target.value)}
+                      placeholder="ej. Juan Técnico"
+                      className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Rol de Acceso *
+                    </label>
+                    <select
+                      value={formRole}
+                      onChange={(e) => setFormRole(e.target.value as UserRole)}
+                      className="w-full h-9 px-2 text-xs font-semibold bg-white border border-slate-200 rounded-lg"
+                    >
+                      <option value="tecnico">Técnico (Solo Día)</option>
+                      <option value="admin">Admin (Total)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  {userFormMsg ? (
+                    <span
+                      className={`text-xs font-semibold flex items-center gap-1 ${
+                        userFormMsg.type === 'ok' ? 'text-emerald-700' : 'text-red-600'
+                      }`}
+                    >
+                      {userFormMsg.type === 'ok' && <Check className="w-3.5 h-3.5" />}
+                      {userFormMsg.text}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-slate-500">
+                      Toca "Editar Contraseña" en la tabla de abajo para cambiar la clave de cualquier usuario.
+                    </span>
+                  )}
+
+                  <button
+                    type="submit"
+                    className="h-9 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer"
+                  >
+                    {editingUid ? 'Guardar Cambios y Contraseña' : '+ Agregar Usuario'}
+                  </button>
+                </div>
+              </form>
+
+              {/* Users Table */}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                      <th className="py-2.5 pr-3">Nombre</th>
+                      <th className="py-2.5 px-3">Usuario</th>
+                      <th className="py-2.5 px-3">Contraseña Actual</th>
+                      <th className="py-2.5 px-3">Rol</th>
+                      <th className="py-2.5 pl-3 text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {teamMembers.map((member) => (
+                      <tr key={member.uid} className="hover:bg-slate-50">
+                        <td className="py-2.5 pr-3 font-semibold text-slate-900">
+                          {member.name}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono font-bold text-blue-700">
+                          {member.username}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-slate-700">
+                          {member.passwordPin}
+                        </td>
+                        <td className="py-2.5 px-3 capitalize text-slate-600">
+                          {member.role === 'admin' ? 'Administrador' : 'Técnico'}
+                        </td>
+                        <td className="py-2.5 pl-3 text-right whitespace-nowrap space-x-2">
+                          <button
+                            type="button"
+                            onClick={() => handleStartEditUser(member)}
+                            className="px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            Editar Contraseña
+                          </button>
+                          {member.uid !== 'usr_admin' && member.uid !== profile?.uid && (
+                            <button
+                              type="button"
+                              onClick={() => deleteWorkshopUser(member.uid)}
+                              className="p-1 text-slate-400 hover:text-red-600 rounded-md inline-flex items-center cursor-pointer"
+                              title="Eliminar usuario"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          {/* Work Logs Section */}
           <section className="bg-white border border-slate-200 rounded-xl p-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4 mb-5">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
                   {effectiveRole === 'admin'
-                    ? '02. Bitácora de Trabajos Técnicos'
+                    ? '03. Bitácora de Trabajos Técnicos'
                     : `02. Mis Servicios Anotados Hoy (${todayKey})`}
                 </h3>
                 <p className="text-xs text-slate-500">
@@ -554,60 +781,6 @@ export const TechnicianModule: React.FC = () => {
               </div>
             )}
           </section>
-
-          {/* Admin Only: Team Roles Management (Admin vs Técnico) */}
-          {actualRole === 'admin' && effectiveRole === 'admin' && (
-            <section className="bg-white border border-slate-200 rounded-xl p-6">
-              <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3 mb-4">
-                <UserCheck className="w-5 h-5 text-blue-600" />
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    03. Gestión de Roles y Accesos del Equipo
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Asigna permisos de Administrador (acceso total y reportes) o Técnico (acceso restringido al día).
-                  </p>
-                </div>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
-                      <th className="py-2.5 pr-3">Nombre</th>
-                      <th className="py-2.5 px-3">Correo Autenticado</th>
-                      <th className="py-2.5 pl-3 text-right">Nivel de Rol</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-xs">
-                    {teamMembers.map((member) => (
-                      <tr key={member.uid} className="hover:bg-slate-50">
-                        <td className="py-3 pr-3 font-semibold text-slate-900">
-                          {member.name}
-                        </td>
-                        <td className="py-3 px-3 font-mono text-slate-600">
-                          {member.email}
-                        </td>
-                        <td className="py-3 pl-3 text-right">
-                          <select
-                            value={member.role}
-                            disabled={member.uid === user?.uid}
-                            onChange={(e) =>
-                              updateTeamMemberRole(member.uid, e.target.value as UserRole)
-                            }
-                            className="h-8 px-2.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg text-slate-900 disabled:opacity-60"
-                          >
-                            <option value="admin">Administrador (Dueño)</option>
-                            <option value="tecnico">Técnico (Restringido)</option>
-                          </select>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
         </div>
       </div>
     </div>

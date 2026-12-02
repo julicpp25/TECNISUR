@@ -3,237 +3,226 @@ import {
   ServiceOrder,
   TechnicianWorkLog,
 } from '../types/models';
-import { requestSheetsToken } from './firebase';
 
 export interface SyncReportResult {
-  spreadsheetId: string;
-  spreadsheetUrl: string;
+  mode: 'csv' | 'clipboard' | 'webhook';
   syncedAt: string;
   totalRows: number;
+  message: string;
 }
 
-const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
-
 /**
- * Creates a new Google Sheet or updates an existing one with 3 structured tabs:
- * 1. Finanzas_Ingresos_Egresos
- * 2. Ordenes_Recepcion
- * 3. Control_Tecnicos
+ * 1. Downloads an Excel / Google Sheets compatible UTF-8 CSV file with all transactions,
+ * work logs, and reception orders. Works 100% free on GitHub or offline without any Google account login.
  */
-export async function syncReportsToGoogleSheets(params: {
-  existingSpreadsheetId?: string;
+export function downloadCsvForGoogleSheets(params: {
   transactions: FinancialTransaction[];
   orders: ServiceOrder[];
   workLogs: TechnicianWorkLog[];
-}): Promise<SyncReportResult> {
-  const token = await requestSheetsToken();
-  let spreadsheetId = params.existingSpreadsheetId?.trim() || '';
-  let spreadsheetUrl = '';
+}): SyncReportResult {
+  const escapeCsv = (val: string | number) => {
+    const str = String(val ?? '').replace(/"/g, '""');
+    return `"${str}"`;
+  };
 
-  // 1. If no existing spreadsheetId is provided, create a new spreadsheet with our 3 report sheets
-  if (!spreadsheetId) {
-    const createRes = await fetch(SHEETS_API_BASE, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        properties: {
-          title: `TechFix Pro — Reporte Financiero y Operativo (${new Date().toLocaleDateString('es-PE')})`,
-        },
-        sheets: [
-          { properties: { title: 'Finanzas' } },
-          { properties: { title: 'Recepcion' } },
-          { properties: { title: 'Tecnicos' } },
-        ],
-      }),
-    });
+  const lines: string[] = [];
 
-    if (!createRes.ok) {
-      const errBody = await createRes.text();
-      throw new Error(`Error al crear Google Sheet (${createRes.status}): ${errBody}`);
-    }
-
-    const createdData = await createRes.json();
-    spreadsheetId = createdData.spreadsheetId;
-    spreadsheetUrl =
-      createdData.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
-  } else {
-    // Inspect existing spreadsheet metadata to verify access and get actual sheet tab names
-    const metaRes = await fetch(`${SHEETS_API_BASE}/${spreadsheetId}`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
-
-    if (!metaRes.ok) {
-      const errBody = await metaRes.text();
-      throw new Error(
-        `No se pudo acceder al Google Sheet indicado (${metaRes.status}). Verifica el ID o permisos: ${errBody}`
-      );
-    }
-
-    const metaData = await metaRes.json();
-    spreadsheetUrl =
-      metaData.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
-    const existingTitles: string[] = (metaData.sheets || []).map(
-      (s: { properties?: { title?: string } }) => s.properties?.title || ''
-    );
-
-    const requiredTabs = ['Finanzas', 'Recepcion', 'Tecnicos'];
-    const missingTabs = requiredTabs.filter((t) => !existingTitles.includes(t));
-
-    if (missingTabs.length > 0) {
-      await fetch(`${SHEETS_API_BASE}/${spreadsheetId}:batchUpdate`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          requests: missingTabs.map((title) => ({
-            addSheet: { properties: { title } },
-          })),
-        }),
-      });
-    }
-  }
-
-  // 2. Build tabular matrix for Finanzas
-  const financeRows: (string | number)[][] = [
+  lines.push('=== 1. REPORTE FINANCIERO (INGRESOS Y EGRESOS) ===');
+  lines.push(
     [
-      'ID Transacción',
-      'Fecha (Día)',
-      'Semana ISO',
+      'ID',
+      'Fecha',
+      'Semana',
       'Mes',
       'Tipo',
-      'Categoría',
-      'Concepto / Detalle',
+      'Categoria',
+      'Descripcion del Servicio o Concepto',
       'Monto (S/)',
-      'Método de Pago',
+      'Metodo de Pago',
+      'Usuario / Tecnico',
+      'Rol',
       'Orden Asociada',
-      'Cliente / Proveedor',
-      'Registrado Por',
-      'Rol Usuario',
-    ],
-    ...params.transactions.map((t) => [
-      t.id,
+    ]
+      .map(escapeCsv)
+      .join(',')
+  );
+
+  params.transactions.forEach((t) => {
+    lines.push(
+      [
+        t.id,
+        t.dayKey,
+        t.weekKey,
+        t.monthKey,
+        t.type.toUpperCase(),
+        t.category,
+        t.concept,
+        t.amount.toFixed(2),
+        t.paymentMethod,
+        t.createdByName,
+        t.createdByRole,
+        t.relatedOrderId || 'Directo (Sin Orden)',
+      ]
+        .map(escapeCsv)
+        .join(',')
+    );
+  });
+
+  lines.push('');
+  lines.push('=== 2. BITACORA DE TRABAJOS DE TECNICOS ===');
+  lines.push(
+    [
+      'ID',
+      'Fecha',
+      'Tecnico',
+      'Tipo de Servicio',
+      'Descripcion de lo que se hizo',
+      'Equipo',
+      'Repuestos',
+      'Importe (S/)',
+      'Metodo de Pago',
+      'Estado',
+    ]
+      .map(escapeCsv)
+      .join(',')
+  );
+
+  params.workLogs.forEach((w) => {
+    lines.push(
+      [
+        w.id,
+        w.dayKey,
+        w.techName,
+        w.serviceType,
+        w.actionTaken,
+        w.deviceSummary,
+        w.partsUsed || 'Ninguno',
+        w.amountCharged.toFixed(2),
+        w.paymentMethod,
+        w.status,
+      ]
+        .map(escapeCsv)
+        .join(',')
+    );
+  });
+
+  const csvContent = '\uFEFF' + lines.join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute(
+    'download',
+    `Reporte_TechFix_${new Date().toISOString().slice(0, 10)}.csv`
+  );
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+
+  return {
+    mode: 'csv',
+    syncedAt: new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' }),
+    totalRows: params.transactions.length + params.workLogs.length,
+    message: 'Archivo CSV/Excel descargado. Puedes abrirlo directamente en Excel o Google Sheets.',
+  };
+}
+
+/**
+ * 2. Copies tab-separated rows to clipboard so the user can open any Google Sheet and press Ctrl+V.
+ */
+export async function copyTableForGoogleSheets(
+  transactions: FinancialTransaction[]
+): Promise<SyncReportResult> {
+  const header = [
+    'Fecha',
+    'Semana',
+    'Mes',
+    'Tipo',
+    'Categoría',
+    'Descripción de lo que se hizo',
+    'Monto (S/)',
+    'Método Pago',
+    'Registrado Por',
+    'Rol',
+  ].join('\t');
+
+  const rows = transactions.map((t) =>
+    [
       t.dayKey,
       t.weekKey,
       t.monthKey,
       t.type.toUpperCase(),
       t.category,
       t.concept,
-      Number(t.amount.toFixed(2)),
+      t.amount.toFixed(2),
       t.paymentMethod,
-      t.relatedOrderId || '-',
-      t.clientOrSupplier || '-',
       t.createdByName,
       t.createdByRole,
-    ]),
-  ];
-
-  // 3. Build tabular matrix for Recepcion
-  const receptionRows: (string | number)[][] = [
-    [
-      'N° Orden',
-      'Turno',
-      'Prioridad',
-      'Estado',
-      'Fecha Ingreso',
-      'Cliente',
-      'Teléfono',
-      'DNI / RUC',
-      'Tipo Equipo',
-      'Marca y Modelo',
-      'N° Serie',
-      'Estado Físico',
-      'Componentes Dejados',
-      'Prediagnóstico',
-      'Costo Estimado (S/)',
-      'Técnico Asignado',
-    ],
-    ...params.orders.map((o) => [
-      o.orderNumber,
-      o.turnNumber,
-      o.priority,
-      o.status,
-      o.dayKey,
-      o.clientName,
-      o.clientPhone,
-      o.clientDocument || '-',
-      o.deviceType,
-      o.brandModel,
-      o.serialNumber || 'S/N',
-      o.physicalState,
-      o.components || 'Solo equipo',
-      o.preDiagnosis,
-      Number(o.estimatedCost.toFixed(2)),
-      o.assignedTechName,
-    ]),
-  ];
-
-  // 4. Build tabular matrix for Tecnicos
-  const techRows: (string | number)[][] = [
-    [
-      'ID Registro',
-      'Fecha',
-      'Técnico',
-      'N° Orden',
-      'Equipo Intervenido',
-      'Tipo de Servicio',
-      'Acción Realizada',
-      'Repuestos Usados',
-      'Importe (S/)',
-      'Método Pago',
-      'Estado',
-    ],
-    ...params.workLogs.map((w) => [
-      w.id,
-      w.dayKey,
-      w.techName,
-      w.orderNumber || '-',
-      w.deviceSummary,
-      w.serviceType,
-      w.actionTaken,
-      w.partsUsed || 'Ninguno',
-      Number(w.amountCharged.toFixed(2)),
-      w.paymentMethod,
-      w.status,
-    ]),
-  ];
-
-  // 5. Write values via batchUpdate
-  const updateRes = await fetch(
-    `${SHEETS_API_BASE}/${spreadsheetId}/values:batchUpdate`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        valueInputOption: 'USER_ENTERED',
-        data: [
-          { range: 'Finanzas!A1', values: financeRows },
-          { range: 'Recepcion!A1', values: receptionRows },
-          { range: 'Tecnicos!A1', values: techRows },
-        ],
-      }),
-    }
+    ].join('\t')
   );
 
-  if (!updateRes.ok) {
-    const errBody = await updateRes.text();
-    throw new Error(`Error al escribir reportes en Google Sheets (${updateRes.status}): ${errBody}`);
-  }
+  await navigator.clipboard.writeText([header, ...rows].join('\n'));
 
   return {
-    spreadsheetId,
-    spreadsheetUrl,
+    mode: 'clipboard',
     syncedAt: new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' }),
-    totalRows:
-      params.transactions.length + params.orders.length + params.workLogs.length,
+    totalRows: transactions.length,
+    message: 'Tabla copiada al portapapeles. Abre cualquier hoja de Google Sheets o Excel y presiona Ctrl + V.',
   };
 }
+
+/**
+ * 3. Sends JSON data to a free Google Apps Script Webhook URL (Works from GitHub Pages or anywhere with zero OAuth login!)
+ */
+export async function syncViaFreeAppsScriptWebhook(params: {
+  webhookUrl: string;
+  transactions: FinancialTransaction[];
+  workLogs: TechnicianWorkLog[];
+  orders: ServiceOrder[];
+}): Promise<SyncReportResult> {
+  const cleanUrl = params.webhookUrl.trim();
+  if (!cleanUrl.startsWith('https://script.google.com/')) {
+    throw new Error(
+      'Ingresa una URL válida de Google Apps Script (debe iniciar con https://script.google.com/macros/s/...)'
+    );
+  }
+
+  await fetch(cleanUrl, {
+    method: 'POST',
+    mode: 'no-cors',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({
+      syncedAt: new Date().toISOString(),
+      transactions: params.transactions,
+      workLogs: params.workLogs,
+      orders: params.orders,
+    }),
+  });
+
+  return {
+    mode: 'webhook',
+    syncedAt: new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' }),
+    totalRows: params.transactions.length + params.workLogs.length,
+    message: 'Datos enviados a tu Google Sheet mediante Webhook libre (sin requerir cuenta de pago).',
+  };
+}
+
+export const FREE_GOOGLE_APPS_SCRIPT_CODE = `// Pega este código gratis en tu Google Sheet (Extensiones -> Apps Script)
+// Luego pulsa "Implementar -> Nueva implementación -> Aplicación web -> Cualquier persona"
+function doPost(e) {
+  var doc = SpreadsheetApp.getActiveSpreadsheet();
+  var payload = JSON.parse(e.postData.contents);
+  
+  var sheet = doc.getSheetByName('Finanzas') || doc.insertSheet('Finanzas');
+  sheet.clearContents();
+  sheet.appendRow(['Fecha', 'Semana', 'Mes', 'Tipo', 'Categoria', 'Descripcion', 'Monto', 'Metodo Pago', 'Usuario', 'Rol']);
+  
+  (payload.transactions || []).forEach(function(t) {
+    sheet.appendRow([t.dayKey, t.weekKey, t.monthKey, t.type, t.category, t.concept, t.amount, t.paymentMethod, t.createdByName, t.createdByRole]);
+  });
+  
+  return ContentService.createTextOutput(JSON.stringify({ status: 'ok' })).setMimeType(ContentService.MimeType.JSON);
+}`;

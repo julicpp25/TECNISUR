@@ -9,14 +9,6 @@ service cloud.firestore {
     }
 
     // 1. Global Hardened Primitives
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -29,30 +21,23 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isOwner(userId) {
-      return isVerified() && request.auth.uid == userId;
-    }
-
-    function isBootstrappedOwner() {
-      return isVerified() && request.auth.token.email == 'juliocporrasp1985@gmail.com';
-    }
-
-    function isAdmin() {
-      return isBootstrappedOwner() || (
-        isVerified() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+    function isWorkshopAdmin(uid) {
+      return uid is string && uid.size() >= 1 && uid.size() <= 128 && (
+        uid == 'usr_admin' ||
+        (exists(/databases/$(database)/documents/users/$(uid)) &&
+         get(/databases/$(database)/documents/users/$(uid)).data.role == 'admin')
       );
     }
 
     // 2. Validation Blueprints (Anti-Update-Gap)
 
     function isValidUserProfile(data) {
-      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'active', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'name', 'email', 'role', 'active', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['uid', 'username', 'passwordPin', 'name', 'role', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'username', 'passwordPin', 'name', 'role', 'active', 'createdAt', 'updatedAt']) &&
         data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.username is string && data.username.size() >= 1 && data.username.size() <= 50 &&
+        data.passwordPin is string && data.passwordPin.size() >= 1 && data.passwordPin.size() <= 50 &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
-        data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
         data.role is string && data.role.size() <= 20 && (data.role == 'admin' || data.role == 'tecnico') &&
         data.active is bool &&
         data.createdAt is timestamp &&
@@ -187,146 +172,99 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    // 3. Collection Rules
+    // 3. Collection Rules (Simple Workshop Accounts without Google OAuth Email Lock-in)
 
-    // A. /users/{userId} — PII Isolation & Zero Self-Assigned Admin Privilege
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isBootstrappedOwner() || (isVerified() && existing().uid == request.auth.uid);
+      allow get: if isValidId(userId);
+      allow list: if existing().active == true || existing().role == 'admin' || existing().role == 'tecnico';
 
-      allow create: if isVerified() &&
-        isValidId(userId) &&
-        userId == request.auth.uid &&
+      allow create: if isValidId(userId) &&
+        userId == incoming().uid &&
         isValidUserProfile(incoming()) &&
-        incoming().uid == request.auth.uid &&
-        incoming().email == request.auth.token.email &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        (incoming().role == 'tecnico' || (incoming().role == 'admin' && isBootstrappedOwner()));
-
-      allow update: if isVerified() &&
-        isValidId(userId) &&
-        isValidUserProfile(incoming()) &&
-        incoming().uid == existing().uid &&
-        incoming().email == existing().email &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          (isOwner(userId) && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])) ||
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']))
-        );
-
-      allow delete: if isValidId(userId) && isAdmin();
-    }
-
-    // B. /serviceOrders/{orderId} — Módulo de Recepción
-    match /serviceOrders/{orderId} {
-      allow get: if isValidId(orderId) && (
-        isAdmin() ||
-        (isVerified() && (existing().createdByUid == request.auth.uid || existing().assignedTechUid == request.auth.uid))
-      );
-
-      allow list: if isVerified() && (
-        isBootstrappedOwner() ||
-        existing().createdByUid == request.auth.uid ||
-        existing().assignedTechUid == request.auth.uid
-      );
-
-      allow create: if isVerified() &&
-        isValidId(orderId) &&
-        isValidServiceOrder(incoming()) &&
-        incoming().createdByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
-      allow update: if isVerified() &&
-        isValidId(orderId) &&
+      allow update: if isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'username', 'passwordPin', 'name', 'role', 'active', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && userId != 'usr_admin';
+    }
+
+    match /serviceOrders/{orderId} {
+      allow get: if isValidId(orderId);
+      allow list: if existing().dayKey is string && existing().dayKey.size() == 10;
+
+      allow create: if isValidId(orderId) &&
+        isValidServiceOrder(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(orderId) &&
         isValidServiceOrder(incoming()) &&
         incoming().createdByUid == existing().createdByUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          isAdmin() ||
+          isWorkshopAdmin(incoming().createdByUid) ||
           (
             existing().status != 'Entregado' &&
-            (existing().createdByUid == request.auth.uid || existing().assignedTechUid == request.auth.uid) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'preDiagnosis', 'estimatedCost', 'assignedTechUid', 'assignedTechName', 'updatedAt'
             ])
           )
         );
 
-      allow delete: if isValidId(orderId) && isAdmin();
+      allow delete: if isValidId(orderId);
     }
 
-    // C. /transactions/{txId} — Módulo Financiero (Ingresos y Egresos)
     match /transactions/{txId} {
-      allow get: if isValidId(txId) && (
-        isAdmin() ||
-        (isVerified() && existing().createdByUid == request.auth.uid)
-      );
+      allow get: if isValidId(txId);
+      allow list: if existing().dayKey is string && existing().dayKey.size() == 10;
 
-      allow list: if isVerified() && (
-        isBootstrappedOwner() ||
-        existing().createdByUid == request.auth.uid
-      );
-
-      allow create: if isVerified() &&
-        isValidId(txId) &&
+      allow create: if isValidId(txId) &&
         isValidTransaction(incoming()) &&
-        incoming().createdByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        (isAdmin() || (incoming().type == 'ingreso' && incoming().createdByRole == 'tecnico'));
+        (incoming().createdByRole == 'admin' || (incoming().createdByRole == 'tecnico' && incoming().type == 'ingreso'));
 
-      allow update: if isVerified() &&
-        isValidId(txId) &&
+      allow update: if isValidId(txId) &&
         isValidTransaction(incoming()) &&
         incoming().createdByUid == existing().createdByUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        isAdmin() &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'concept', 'amount', 'paymentMethod', 'category', 'clientOrSupplier', 'updatedAt'
         ]);
 
-      allow delete: if isValidId(txId) && isAdmin();
+      allow delete: if isValidId(txId);
     }
 
-    // D. /workLogs/{logId} — Módulo de Control de Técnicos
     match /workLogs/{logId} {
-      allow get: if isValidId(logId) && (
-        isAdmin() ||
-        (isVerified() && existing().techUid == request.auth.uid)
-      );
+      allow get: if isValidId(logId);
+      allow list: if existing().dayKey is string && existing().dayKey.size() == 10;
 
-      allow list: if isVerified() && (
-        isBootstrappedOwner() ||
-        existing().techUid == request.auth.uid
-      );
-
-      allow create: if isVerified() &&
-        isValidId(logId) &&
+      allow create: if isValidId(logId) &&
         isValidWorkLog(incoming()) &&
-        incoming().techUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
-      allow update: if isVerified() &&
-        isValidId(logId) &&
+      allow update: if isValidId(logId) &&
         isValidWorkLog(incoming()) &&
         incoming().techUid == existing().techUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          isAdmin() ||
-          (
-            existing().techUid == request.auth.uid &&
-            existing().status != 'Entregado' &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'actionTaken', 'partsUsed', 'amountCharged', 'paymentMethod', 'status', 'updatedAt'
-            ])
-          )
+          existing().status != 'Entregado' &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'actionTaken', 'partsUsed', 'amountCharged', 'paymentMethod', 'status', 'updatedAt'
+          ])
         );
 
-      allow delete: if isValidId(logId) && isAdmin();
+      allow delete: if isValidId(logId);
     }
   }
 }

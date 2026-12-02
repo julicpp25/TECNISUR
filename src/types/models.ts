@@ -46,12 +46,13 @@ export type WorkStatus = 'En Proceso' | 'Completado' | 'Entregado';
 
 export interface UserProfile {
   uid: string;
+  username: string;
+  passwordPin: string;
   name: string;
-  email: string;
   role: UserRole;
   active: boolean;
-  createdAt?: Timestamp | Date | null;
-  updatedAt?: Timestamp | Date | null;
+  createdAt?: Timestamp | Date | string | null;
+  updatedAt?: Timestamp | Date | string | null;
 }
 
 export interface ServiceOrder {
@@ -75,8 +76,8 @@ export interface ServiceOrder {
   assignedTechUid: string;
   assignedTechName: string;
   dayKey: string;
-  createdAt?: Timestamp | Date | null;
-  updatedAt?: Timestamp | Date | null;
+  createdAt?: Timestamp | Date | string | null;
+  updatedAt?: Timestamp | Date | string | null;
 }
 
 export interface FinancialTransaction {
@@ -94,8 +95,8 @@ export interface FinancialTransaction {
   dayKey: string;
   weekKey: string;
   monthKey: string;
-  createdAt?: Timestamp | Date | null;
-  updatedAt?: Timestamp | Date | null;
+  createdAt?: Timestamp | Date | string | null;
+  updatedAt?: Timestamp | Date | string | null;
 }
 
 export interface TechnicianWorkLog {
@@ -111,16 +112,17 @@ export interface TechnicianWorkLog {
   paymentMethod: WorkPaymentMethod;
   status: WorkStatus;
   dayKey: string;
-  createdAt?: Timestamp | Date | null;
-  updatedAt?: Timestamp | Date | null;
+  createdAt?: Timestamp | Date | string | null;
+  updatedAt?: Timestamp | Date | string | null;
 }
 
 // Blueprint Validation Constants (Synchronized with firebase-blueprint.json & firestore.rules)
 export const BLUEPRINT_LIMITS = {
   ID_MAX: 128,
   ID_REGEX: /^[a-zA-Z0-9_\-]+$/,
+  USERNAME_MAX: 50,
+  PASSWORD_MAX: 50,
   NAME_MAX: 100,
-  EMAIL_MAX: 150,
   ORDER_NUM_MAX: 30,
   TURN_NUM_MAX: 20,
   CLIENT_NAME_MAX: 120,
@@ -171,9 +173,21 @@ export function formatCurrency(amount: number): string {
   })}`;
 }
 
-export function formatTimestamp(ts?: Timestamp | Date | null): string {
+export function formatTimestamp(ts?: Timestamp | Date | string | null): string {
   if (!ts) return 'Justo ahora';
-  const date = ts instanceof Timestamp ? ts.toDate() : ts instanceof Date ? ts : new Date();
+  let date: Date;
+  if (ts instanceof Timestamp) {
+    date = ts.toDate();
+  } else if (ts instanceof Date) {
+    date = ts;
+  } else if (typeof ts === 'string') {
+    date = new Date(ts);
+  } else if (typeof ts === 'object' && 'seconds' in ts && typeof (ts as { seconds: number }).seconds === 'number') {
+    date = new Date((ts as { seconds: number }).seconds * 1000);
+  } else {
+    date = new Date();
+  }
+  if (Number.isNaN(date.getTime())) return 'Justo ahora';
   return date.toLocaleString('es-PE', {
     day: '2-digit',
     month: '2-digit',

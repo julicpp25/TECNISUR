@@ -8,6 +8,8 @@ import {
   Database,
   Code2,
   Eye,
+  KeyRound,
+  UserCheck,
 } from 'lucide-react';
 import { AppStateProvider, useAppState } from './context/AppStateContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -18,65 +20,17 @@ import { FlutterArchitectureDrawer } from './components/FlutterArchitectureDrawe
 
 type ModuleTab = 'financiero' | 'tecnicos' | 'recepcion';
 
-const GoogleSignInButton: React.FC<{ onClick: () => void; disabled: boolean }> = ({
-  onClick,
-  disabled,
-}) => (
-  <button
-    type="button"
-    onClick={onClick}
-    disabled={disabled}
-    className="gsi-material-button"
-  >
-    <div className="gsi-material-button-state"></div>
-    <div className="gsi-material-button-content-wrapper">
-      <div className="gsi-material-button-icon">
-        <svg
-          version="1.1"
-          xmlns="http://www.w3.org/2000/svg"
-          viewBox="0 0 48 48"
-          style={{ display: 'block' }}
-        >
-          <path
-            fill="#EA4335"
-            d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-          ></path>
-          <path
-            fill="#4285F4"
-            d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-          ></path>
-          <path
-            fill="#FBBC05"
-            d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-          ></path>
-          <path
-            fill="#34A853"
-            d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-          ></path>
-          <path fill="none" d="M0 0h48v48H0z"></path>
-        </svg>
-      </div>
-      <span className="gsi-material-button-contents">
-        {disabled ? 'Conectando...' : 'Sign in with Google'}
-      </span>
-      <span style={{ display: 'none' }}>Sign in with Google</span>
-    </div>
-  </button>
-);
-
 const WorkspaceShell: React.FC = () => {
   const {
-    user,
     profile,
-    authReady,
-    isLoggingIn,
     actualRole,
     effectiveRole,
     previewAsTechnician,
     setPreviewAsTechnician,
     orders,
     transactions,
-    handleLogin,
+    teamMembers,
+    loginWithSimpleCredentials,
     handleLogout,
     seedInitialWorkshopData,
   } = useAppState();
@@ -85,6 +39,27 @@ const WorkspaceShell: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ModuleTab>('financiero');
   const [isSeeding, setIsSeeding] = useState(false);
   const [showFlutterDrawer, setShowFlutterDrawer] = useState(false);
+
+  // Simple Username + Password Form States (No Email Required!)
+  const [usernameInput, setUsernameInput] = useState('admin');
+  const [passwordInput, setPasswordInput] = useState('1234');
+  const [loginError, setLoginError] = useState<string | null>(null);
+
+  const handleSimpleLoginSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    const res = loginWithSimpleCredentials(usernameInput, passwordInput);
+    if (!res.ok) {
+      setLoginError(res.error || 'Usuario o contraseña incorrectos');
+    }
+  };
+
+  const handleQuickAccountSelect = (uName: string, pass: string) => {
+    setUsernameInput(uName);
+    setPasswordInput(pass);
+    setLoginError(null);
+    loginWithSimpleCredentials(uName, pass);
+  };
 
   const handleSeed = async () => {
     setIsSeeding(true);
@@ -95,20 +70,8 @@ const WorkspaceShell: React.FC = () => {
     }
   };
 
-  if (!authReady) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="text-center space-y-2">
-          <div className="w-8 h-8 border-2 border-slate-900 border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-xs font-semibold text-slate-600">
-            Sincronizando con Firebase Cloud Firestore...
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!user) {
+  // SIMPLE LOGIN SCREEN (NO GOOGLE EMAIL REQUIRED, WORKS 100% ON GITHUB)
+  if (!profile) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
         {/* Top Bar Contract: 3 zones */}
@@ -117,82 +80,160 @@ const WorkspaceShell: React.FC = () => {
             TechFix Pro
           </span>
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
-            <a href="#modulos" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-              Caja y Dictado por Voz
+            <a href="#acceso" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
+              Ingreso Directo
             </a>
-            <a href="#modulos" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-              Control Técnicos
+            <a href="#acceso" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
+              Control Financiero
             </a>
-            <a href="#modulos" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-              Recepción PDF (Opcional)
+            <a href="#acceso" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
+              Dictado por Voz
             </a>
-            <a href="#modulos" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-              Google Sheets Sync
+            <a href="#acceso" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
+              100% Compatible GitHub
             </a>
           </nav>
           <div className="flex items-center gap-3 shrink-0">
-            <GoogleSignInButton onClick={handleLogin} disabled={isLoggingIn} />
+            <button
+              type="button"
+              onClick={() => {
+                const adminUser = teamMembers.find((u) => u.role === 'admin') || teamMembers[0];
+                if (adminUser) {
+                  handleQuickAccountSelect(adminUser.username, adminUser.passwordPin);
+                }
+              }}
+              className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Entrar Ahora
+            </button>
           </div>
         </header>
 
-        {/* Login & Architecture Hero */}
-        <main className="max-w-5xl mx-auto w-full px-6 py-12 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-          <div className="lg:col-span-7 space-y-6">
-            <p className="text-xs font-semibold text-blue-600">
-              Prioridad en Control Financiero · Dictado por Voz + Firebase + Google Sheets
-            </p>
-            <h1 className="text-3xl sm:text-4xl font-bold text-slate-900 tracking-tight leading-tight">
-              Control Financiero y Registro por Voz para Servicio Técnico de Computadoras e Impresoras
-            </h1>
-            <p className="text-base text-slate-600 leading-relaxed">
-              Anota ingresos (servicios y ventas) o egresos directamente sin exigir una orden de ingreso previa. Habla con el botón de voz describiendo qué se hizo y diciendo el costo al final para registrar cobros en Efectivo o Yape en segundos.
-            </p>
-
-            <div className="pt-2 flex flex-wrap items-center gap-4">
-              <GoogleSignInButton onClick={handleLogin} disabled={isLoggingIn} />
+        {/* Simple Username + Password Center Container */}
+        <main
+          id="acceso"
+          className="max-w-4xl mx-auto w-full px-6 py-10 grid grid-cols-1 md:grid-cols-12 gap-8 items-center"
+        >
+          {/* Left 6 cols: Direct Username & Password Box */}
+          <div className="md:col-span-6 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+            <div className="border-b border-slate-100 pb-4">
+              <div className="flex items-center gap-2 text-blue-600 mb-1">
+                <KeyRound className="w-5 h-5" />
+                <span className="text-xs font-bold uppercase tracking-wide">
+                  Ingreso Libre Sin Correo
+                </span>
+              </div>
+              <h1 className="text-xl font-bold text-slate-900">
+                Iniciar Sesión en el Taller
+              </h1>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Ingresa con tu usuario simple (ej. <code className="font-mono font-bold">admin</code>) y tu contraseña editable. No requiere cuenta de Google.
+              </p>
             </div>
 
-            <div id="modulos" className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-slate-200">
+            <form onSubmit={handleSimpleLoginSubmit} className="space-y-4">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">01. Control Financiero por Voz</h3>
-                <p className="text-xs text-slate-600 mt-1">
-                  Anota ingresos y egresos sin orden previa. Dicta el servicio y el precio al final, con arqueo Efectivo/Yape y totales semanales/mensuales.
-                </p>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Usuario
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={usernameInput}
+                  onChange={(e) => setUsernameInput(e.target.value)}
+                  placeholder="admin o tecnico1"
+                  className="w-full h-11 px-3.5 text-sm font-mono bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:border-blue-600 focus:outline-none"
+                />
               </div>
+
               <div>
-                <h3 className="text-sm font-bold text-slate-900">02. Técnicos con Botón de Voz</h3>
-                <p className="text-xs text-slate-600 mt-1">
-                  El técnico dicta qué trabajo realizó y el costo final para anotar su producción del día sin acceder al historial financiero general.
-                </p>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Contraseña
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
+                  placeholder="••••"
+                  className="w-full h-11 px-3.5 text-sm font-mono bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:border-blue-600 focus:outline-none"
+                />
               </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">03. Recepción PDF (Opcional)</h3>
-                <p className="text-xs text-slate-600 mt-1">
-                  Para equipos que quedan internados: genera orden en PDF de doble talón y etiqueta adhesiva térmica de 62×42mm.
-                </p>
+
+              {loginError && (
+                <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 font-medium">
+                  {loginError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="w-full h-12 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-lg transition-colors cursor-pointer"
+              >
+                Ingresar al Sistema
+              </button>
+            </form>
+
+            {/* 1-Touch Quick Login Buttons for Workshop Users */}
+            <div className="pt-3 border-t border-slate-100 space-y-2">
+              <p className="text-xs font-semibold text-slate-500">
+                Ingreso Rápido en 1 Toque (Usuarios Configurados):
+              </p>
+              <div className="grid grid-cols-1 gap-2">
+                {teamMembers.map((member) => (
+                  <button
+                    key={member.uid}
+                    type="button"
+                    onClick={() =>
+                      handleQuickAccountSelect(member.username, member.passwordPin)
+                    }
+                    className="w-full px-3.5 py-2.5 text-xs bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg flex items-center justify-between transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <UserCheck className="w-4 h-4 text-blue-600" />
+                      <strong className="text-slate-900">{member.name}</strong>
+                    </span>
+                    <span className="font-mono text-slate-600">
+                      usuario: <strong>{member.username}</strong> · clave:{' '}
+                      <strong>{member.passwordPin}</strong>
+                    </span>
+                  </button>
+                ))}
               </div>
             </div>
           </div>
 
-          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-            <h2 className="text-base font-bold text-slate-900">
-              Flujo Ágil por Voz y Roles (RBAC)
+          {/* Right 6 cols: Feature Summary */}
+          <div className="md:col-span-6 space-y-5">
+            <h2 className="text-2xl font-bold text-slate-900 tracking-tight leading-snug">
+              Control Financiero Prioritario + Dictado por Voz (100% Libre para GitHub)
             </h2>
-            <div className="space-y-3 text-xs text-slate-600">
-              <div className="p-3.5 bg-slate-50 rounded-lg border border-slate-200">
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Diseñado para funcionar sin trabas ni correos obligatorios en celulares, tablets, PCs o al exportarlo a GitHub:
+            </p>
+            <div className="space-y-3 text-xs text-slate-700">
+              <div className="p-3.5 bg-white border border-slate-200 rounded-xl">
                 <p className="font-bold text-slate-900">
-                  Dictado con Precio al Final
+                  1. Usuario y Contraseña Editables (Sin Correo)
                 </p>
-                <p className="mt-1">
-                  Di por ejemplo: <em>"Limpieza de cabezal impresora Epson L3250 90 soles yape"</em>. El sistema escribe la descripción y coloca S/ 90.00 en Yape automáticamente.
+                <p className="text-slate-600 mt-1">
+                  Entra como <code className="font-mono font-bold">admin</code> (clave <code className="font-mono font-bold">1234</code>). En la pestaña <strong>2. Control de Técnicos y Usuarios</strong> puedes cambiar tu contraseña y crear o editar las claves de todos tus técnicos.
                 </p>
               </div>
-              <div className="p-3.5 bg-slate-50 rounded-lg border border-slate-200">
+              <div className="p-3.5 bg-white border border-slate-200 rounded-xl">
                 <p className="font-bold text-slate-900">
-                  Administrador vs. Técnico
+                  2. Prioridad Financiera Sin Orden Previa + Botón de Voz
                 </p>
-                <p className="mt-1">
-                  El Administrador ve reportes semanales, mensuales, egresos, ingresos por usuario y exporta a Google Sheets. El Técnico solo anota sus servicios y ventas del día.
+                <p className="text-slate-600 mt-1">
+                  Abre directo en Caja para anotar ingresos o egresos sin orden de recepción. Habla al micrófono diciendo qué servicio hiciste y el costo al final (ej: <em>"Mantenimiento laptop Lenovo 80 soles yape"</em>).
+                </p>
+              </div>
+              <div className="p-3.5 bg-white border border-slate-200 rounded-xl">
+                <p className="font-bold text-slate-900">
+                  3. Exportación Libre a Excel / CSV y Google Sheets
+                </p>
+                <p className="text-slate-600 mt-1">
+                  Descarga tus reportes financieros en Excel/CSV o cópialos a Google Sheets sin depender de ningún servicio de pago de Google.
                 </p>
               </div>
             </div>
@@ -201,7 +242,7 @@ const WorkspaceShell: React.FC = () => {
 
         <footer className="px-6 py-4 border-t border-slate-200 bg-white text-xs text-slate-500 flex items-center justify-between">
           <span>TechFix Pro — Control Financiero y Servicio Técnico</span>
-          <span>Sincronización en Tiempo Real con Firebase</span>
+          <span>Ingreso Libre por Usuario y Contraseña</span>
         </footer>
       </div>
     );
@@ -245,7 +286,7 @@ const WorkspaceShell: React.FC = () => {
                 : 'hover:text-slate-900'
             }`}
           >
-            2. Control de Técnicos (Voz)
+            2. Técnicos y Contraseñas
           </button>
           <button
             type="button"
@@ -275,20 +316,22 @@ const WorkspaceShell: React.FC = () => {
             className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
-            Cerrar Sesión
+            Cambiar Usuario
           </button>
         </div>
       </header>
 
-      {/* Workspace Sub-Toolbar: User Info, Role Preview Toggle (for Admin), Mobile Module Selector, and Sample Data Seeder */}
+      {/* Workspace Sub-Toolbar: User Info, Quick Password Edit Shortcut, Role Preview Toggle, and Sample Data Seeder */}
       <div className="bg-white border-b border-slate-200 px-6 py-3">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
             <Shield className="w-4 h-4 text-blue-600 shrink-0" />
-            <span className="font-semibold text-slate-900">{profile?.name}</span>
+            <span className="font-semibold text-slate-900">{profile.name}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono">usuario: {profile.username}</span>
             <span aria-hidden="true">·</span>
             <span>
-              Rol Activo:{' '}
+              Nivel:{' '}
               <strong className="text-slate-900 uppercase">
                 {effectiveRole === 'admin'
                   ? 'Administrador (Acceso Total)'
@@ -299,20 +342,34 @@ const WorkspaceShell: React.FC = () => {
 
           <div className="flex flex-wrap items-center gap-2.5">
             {actualRole === 'admin' && (
-              <button
-                type="button"
-                onClick={() => setPreviewAsTechnician(!previewAsTechnician)}
-                className={`h-9 px-3 text-xs font-semibold rounded-lg border inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-                  previewAsTechnician
-                    ? 'bg-amber-600 text-white border-amber-600'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                <Eye className="w-3.5 h-3.5" />
-                {previewAsTechnician
-                  ? 'Vista Técnico Activa (Volver a Admin)'
-                  : 'Simular Vista Restringida de Técnico'}
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewAsTechnician(false);
+                    setActiveTab('tecnicos');
+                  }}
+                  className="h-9 px-3 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  Editar Usuarios y Contraseñas
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPreviewAsTechnician(!previewAsTechnician)}
+                  className={`h-9 px-3 text-xs font-semibold rounded-lg border inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                    previewAsTechnician
+                      ? 'bg-amber-600 text-white border-amber-600'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  {previewAsTechnician
+                    ? 'Vista Técnico Activa (Volver a Admin)'
+                    : 'Simular Vista Restringida de Técnico'}
+                </button>
+              </>
             )}
 
             {orders.length === 0 && transactions.length === 0 && (
@@ -320,10 +377,10 @@ const WorkspaceShell: React.FC = () => {
                 type="button"
                 disabled={isSeeding}
                 onClick={handleSeed}
-                className="h-9 px-3 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                className="h-9 px-3 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
               >
                 <Database className="w-3.5 h-3.5" />
-                {isSeeding ? 'Cargando Datos...' : 'Cargar Datos de Prueba del Taller'}
+                {isSeeding ? 'Cargando Datos...' : 'Cargar Ejemplos'}
               </button>
             )}
 
@@ -362,7 +419,7 @@ const WorkspaceShell: React.FC = () => {
             }`}
           >
             <Wrench className="w-3.5 h-3.5" />
-            2. Técnicos
+            2. Técnicos/Claves
           </button>
           <button
             type="button"

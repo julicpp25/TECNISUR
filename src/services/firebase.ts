@@ -1,11 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  signInWithPopup,
-  onAuthStateChanged,
-  User,
-} from 'firebase/auth';
+import { getAuth } from 'firebase/auth';
 import {
   getFirestore,
   doc,
@@ -13,78 +7,10 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-// Single shared Firebase App instance for both Firestore and Google Sheets OAuth
+// Initialize Firebase App & Firestore without forcing Google Email Login
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
-
-// Google Workspace Scopes (Synchronized with set_up_oauth)
-export const SCOPES = [
-  'https://www.googleapis.com/auth/spreadsheets',
-];
-
-const provider = new GoogleAuthProvider();
-SCOPES.forEach((scope) => provider.addScope(scope));
-provider.setCustomParameters({
-  prompt: 'select_account',
-});
-
-// In-memory access token cache (NEVER persisted in localStorage or sessionStorage)
-let isSigningIn = false;
-let cachedAccessToken: string | null = null;
-
-export const initAuth = (
-  onAuthSuccess?: (user: User, token: string | null) => void,
-  onAuthFailure?: () => void
-) => {
-  return onAuthStateChanged(auth, async (user: User | null) => {
-    if (user) {
-      if (onAuthSuccess) {
-        onAuthSuccess(user, cachedAccessToken);
-      }
-    } else {
-      cachedAccessToken = null;
-      if (onAuthFailure) {
-        onAuthFailure();
-      }
-    }
-  });
-};
-
-export const googleSignIn = async (): Promise<{ user: User; accessToken: string | null } | null> => {
-  try {
-    isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    cachedAccessToken = credential?.accessToken ?? null;
-    return { user: result.user, accessToken: cachedAccessToken };
-  } catch (error) {
-    console.error('Sign in error:', error);
-    throw error;
-  } finally {
-    isSigningIn = false;
-  }
-};
-
-export const requestSheetsToken = async (): Promise<string> => {
-  if (cachedAccessToken) {
-    return cachedAccessToken;
-  }
-  const result = await googleSignIn();
-  if (!result?.accessToken) {
-    throw new Error('No se pudo obtener el token de autorización para Google Sheets.');
-  }
-  return result.accessToken;
-};
-
-export const getAccessToken = async (): Promise<string | null> => {
-  return cachedAccessToken;
-};
-
-export const logout = async () => {
-  await auth.signOut();
-  cachedAccessToken = null;
-};
 
 // Startup Firestore Connection Verification
 async function testConnection() {
